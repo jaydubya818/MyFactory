@@ -133,6 +133,18 @@ A live night dispatches only through a supervisor whose dispatch control is live
 | `unknown` | Attempt not reconciled | Reconcile in the work desk before anything else |
 | `skipped:*` | Disabled, outside window, night used, paused, supervisor down | As named |
 
+### Reading the summary
+
+Sections appear only when they have content:
+
+- **Header lines**: mode (`live` or `dry-run`), outcome, the issue link and, once prepared, the WorkOrder and run IDs plus the Factory state.
+- **Spend**: `KNOWN` means the settled amount is exact. A non-zero `UNKNOWN exposure` means a paid operation could not be reconciled; treat the night as unsettled until you check the work desk.
+- **Issue needs**: the issue sections a bounded attempt still requires (`## Allowed paths`, `## Checks`, acceptance criteria). Edit the issue; the night was not consumed.
+- **Proof (signed Result)**: signature status, manifest and evidence digests, the candidate commit, and one row per check. `|` inside a check command is escaped so the table stays intact.
+- **Your morning decision**: only on `ready_for_review`. It says whether a publication request already exists; either way the approval and the merge are yours.
+- **Planned request**: only on dry runs.
+- **Skipped issues** and **Notes**: why other labeled issues were passed over, and any non-fatal problem (policy unreadable, signed Result unavailable, publication request not created, a failing check).
+
 Files: `$FACTORY_OVERNIGHT_DATA_DIR/overnight/latest.md`, `summaries/<night>-<mode>.md`, `ledger.json`. Logs from launchd: `data/overnight.log`, `data/overnight-error.log`.
 
 ## Skipping a night
