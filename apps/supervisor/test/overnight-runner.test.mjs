@@ -145,3 +145,52 @@ test("pipes in check commands are escaped in the morning summary table", () => {
   const text = renderSummary({ mode: "live", outcome: "ready_for_review", night: "2026-11-15", proof });
   assert.match(text, /\| `cat a \\\| grep b` \| passed \| 0 \|/);
 });
+
+test("a refused dispatch is recorded, ends the night and never polls or reads the Result", async () => {
+  const h = harness();
+  h.deps.factory.dispatch = async () => { throw new Error("Supervisor POST returned 409: paid execution disabled"); };
+  const report = await runOvernight({ config: h.config, now: night, deps: h.deps });
+  assert.equal(report.outcome, "dispatch_failed");
+  assert.match(report.detail, /paid execution disabled/);
+  assert.equal(h.writes.at(-1).nights["2026-11-15"].state, "dispatch_failed");
+  assert.equal(h.calls.includes("result"), false);
+  assert.equal(h.calls.includes("stop"), false);
+});
+
+test("a failed attempt reports not_completed and offers no review steps", async () => {
+  const h = harness({ states: ["FAILED"], result: signed("FAILED") });
+  const report = await runOvernight({ config: h.config, now: night, deps: h.deps });
+  assert.equal(report.outcome, "not_completed");
+  assert.equal(report.state, "FAILED");
+  assert.equal(report.proof.candidate, null);
+  assert.equal(h.writes.at(-1).nights["2026-11-15"].state, "FAILED");
+  assert.doesNotMatch(renderSummary(report), /Your morning decision/);
+});
+
+test("an unreadable signed Result is noted and the night is not reported ready", async () => {
+  const h = harness();
+  h.deps.factory.result = async () => { throw new Error("result not found"); };
+  const report = await runOvernight({ config: h.config, now: night, deps: h.deps });
+  assert.equal(report.outcome, "not_completed");
+  assert.equal(report.proof, null);
+  assert.ok(report.notes.some((note) => /Signed Result unavailable: result not found/.test(note)));
+});
+
+test("a failing check still reaches review but is flagged and never requests publication", async () => {
+  const config = overnightConfigFromEnv({ ...liveEnv, FACTORY_OVERNIGHT_REQUEST_PUBLICATION: "1" });
+  const h = harness({ config, result: signed("COMPLETED", [{ command: "npm test", status: "failed", exitCode: 1 }]) });
+  const report = await runOvernight({ config, now: night, deps: h.deps });
+  assert.equal(report.outcome, "ready_for_review");
+  assert.ok(report.notes.some((note) => /Not every recorded check passed/.test(note)));
+  assert.equal(report.publication, null);
+});
+
+test("a failed publication request is a note, not a failed night", async () => {
+  const config = overnightConfigFromEnv({ ...liveEnv, FACTORY_OVERNIGHT_REQUEST_PUBLICATION: "1" });
+  const h = harness({ config });
+  h.deps.factory.requestPublication = async () => { throw new Error("agent not permitted"); };
+  const report = await runOvernight({ config, now: night, deps: h.deps });
+  assert.equal(report.outcome, "ready_for_review");
+  assert.equal(report.publication, null);
+  assert.ok(report.notes.some((note) => /Publication request not created: agent not permitted/.test(note)));
+});
