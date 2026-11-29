@@ -128,3 +128,16 @@ test("rejects issues past the path and check-command ceilings, and truncates lon
   assert.equal(long.input.title.length, 200);
   assert.ok(long.input.title.startsWith("[#1] xxx"));
 });
+
+test("the objective comes from the Objective section, else the text before the first heading, else the title", () => {
+  const ctx = { repository: "a/b", repositoryPath: "/repo", baseSha: sha };
+  const rest = "## Acceptance criteria\n- ok\n\n## Allowed paths\n- docs/x.md\n\n## Checks\n- npm test\n";
+  const titled = issueToWork(issue(6, { body: `## Objective\nExplicit goal.\n\n${rest}` }), ctx);
+  assert.match(titled.input.description, /^Explicit goal\./);
+  const preface = issueToWork(issue(6, { body: `Preface text.\n\n${rest}` }), ctx);
+  assert.match(preface.input.description, /^Preface text\./);
+  const fallback = issueToWork(issue(6, { title: "Only a title", body: rest }), ctx);
+  assert.match(fallback.input.description, /^Only a title\n/);
+  assert.match(fallback.input.description, /Source issue: https:\/\/github\.com\/a\/b\/issues\/6/);
+  assert.match(fallback.input.description, /publication still requires owner approval/);
+});
