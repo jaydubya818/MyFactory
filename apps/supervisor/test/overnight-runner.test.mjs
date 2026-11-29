@@ -194,3 +194,53 @@ test("a failed publication request is a note, not a failed night", async () => {
   assert.equal(report.publication, null);
   assert.ok(report.notes.some((note) => /Publication request not created: agent not permitted/.test(note)));
 });
+
+test("proofSummary reports an unsigned Result, a missing candidate and absent evidence", () => {
+  assert.equal(proofSummary(null), null);
+  assert.equal(proofSummary({ encoded: 42 }), null);
+  const unsigned = proofSummary({ ...signed(), signature: "" });
+  assert.equal(unsigned.signed, false);
+  assert.equal(unsigned.manifestDigest, "8".repeat(64));
+  const failed = proofSummary(signed("FAILED", []));
+  assert.equal(failed.status, "FAILED");
+  assert.equal(failed.candidate, null);
+  assert.deepEqual(failed.checks, []);
+  const bare = { protocol: "p", signature: "s", manifestDigest: "d", encoded: Buffer.from(JSON.stringify({ status: "COMPLETED" })).toString("base64url") };
+  const sparse = proofSummary(bare);
+  assert.deepEqual(sparse.checks, []);
+  assert.equal(sparse.factoryVersion, null);
+});
+
+test("prepareRequest sets the deadline from the config and falls back to a visible pricing placeholder", () => {
+  const config = overnightConfigFromEnv(env);
+  const request = prepareRequest({ config, work: { title: "x" }, requestId: "r", workId: "w", now: night });
+  assert.equal(request.deadline, new Date(night.getTime() + config.deadlineSeconds * 1000).toISOString());
+  assert.equal(request.maxSpendUsd, config.maxSpendUsd);
+  assert.equal(request.workGeneration, 1);
+  assert.match(request.spendContract.pricingRevision, /FACTORY_OVERNIGHT_PRICING_REVISION/);
+  assert.equal(request.spendContract.version, "WORK_LEDGER_V2");
+  const custom = prepareRequest({ config, work: {}, requestId: "r", workId: "w", now: night,
+    spend: { plannedProductiveOperations: 1, plannedCompletionOperations: 1, completionReserveMicrousd: 5 } });
+  assert.equal(custom.spendContract.maxPaidOperations, 2);
+  assert.equal(custom.spendContract.completionReserveMicrousd, 5);
+});
+
+test("executionIdentity copies the prepared snapshot, mints fresh ids and does not alias allowed paths", () => {
+  const snapshot = { factoryId: "local-factory", factoryVersion: "f".repeat(64), workOrderId: "wo-9", runId: "run-9",
+    inputCommit: sha, configuration: { allowedPaths: ["docs/a.md"] } };
+  const request = { workId: "w", workGeneration: 1, requestId: "r", repository: "jaydubya818/MyFactory", deadline: "2026-11-16T09:40:00.000Z" };
+  let n = 0;
+  const identity = executionIdentity({ prepared: { snapshot }, request, uuid: () => `id-${++n}` });
+  assert.equal(identity.runId, "id-1");
+  assert.equal(identity.dispatchIdentity, "id-2");
+  assert.equal(identity.remoteRunId, "run-9");
+  assert.equal(identity.baseSha, sha);
+  assert.equal(identity.writerGeneration, 1);
+  assert.equal(identity.deadline, request.deadline);
+  assert.notEqual(identity.allowedPaths, snapshot.configuration.allowedPaths);
+  identity.allowedPaths.push("docs/extra.md");
+  assert.deepEqual(snapshot.configuration.allowedPaths, ["docs/a.md"]);
+  for (const missing of ["factoryId", "factoryVersion", "runId", "inputCommit", "configuration"]) {
+    assert.throws(() => executionIdentity({ prepared: { snapshot: { ...snapshot, [missing]: undefined } }, request, uuid: () => "u" }), /snapshot/);
+  }
+});
