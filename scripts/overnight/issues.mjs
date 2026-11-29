@@ -101,7 +101,7 @@ export function issueToWork(issue, { repository, repositoryPath, baseSha }) {
   if (checkCommands.length > 20) missing.push("at most 20 check commands");
   if (!/^[a-f0-9]{40}$/.test(baseSha ?? "")) missing.push("a resolved 40-character base commit");
   const objective = pick(parts, ["objective", "summary", "description"]) ||
-    String(issue.body ?? "").split(/\n#{2,3}\s/)[0].trim() || issue.title;
+    String(issue.body ?? "").replace(/\r\n/g, "\n").split(/(?:^|\n)#{2,3}\s/)[0].trim() || issue.title;
   const description = [
     objective,
     "",
