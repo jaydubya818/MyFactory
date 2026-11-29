@@ -128,3 +128,26 @@ test("rejects issues past the path and check-command ceilings, and truncates lon
   assert.equal(long.input.title.length, 200);
   assert.ok(long.input.title.startsWith("[#1] xxx"));
 });
+
+test("section aliases, ### headings, CRLF line endings and numbered or checkbox items all parse", () => {
+  const crlf = [
+    "Tidy the runbook.", "", "### Acceptance", "1. First thing", "2) Second thing", "",
+    "## Scope", "* `docs/a.md`", "+ docs/b.md", "", "### Tests", "- [x] `npm test`", "- [ ] npm run lint", "",
+  ].join("\r\n");
+  const result = issueToWork(issue(5, { body: crlf }), { repository: "a/b", repositoryPath: "/repo", baseSha: sha });
+  assert.equal(result.ok, true, result.missing.join(", "));
+  assert.deepEqual(result.input.acceptanceCriteria, ["First thing", "Second thing"]);
+  assert.deepEqual(result.input.allowedPaths, ["docs/a.md", "docs/b.md"]);
+  assert.deepEqual(result.input.checkCommands, ["npm test", "npm run lint"]);
+});
+
+test("absolute paths, .git and parent-directory paths are rejected while globs and dotfiles are allowed", () => {
+  const ctx = { repository: "a/b", repositoryPath: "/repo", baseSha: sha };
+  const make = (path) => issueToWork(issue(7, { body: `## Acceptance criteria\n- ok\n\n## Allowed paths\n- ${path}\n\n## Checks\n- npm test\n` }), ctx);
+  for (const bad of ["/etc/passwd", ".git/config", "docs/.git/hooks", "docs/../secrets", "docs/a b.md"]) {
+    assert.equal(make(bad).ok, false, `${bad} should be rejected`);
+  }
+  for (const good of ["docs/**/*.md", ".github/workflows/ci.yml", "apps/@scope/pkg/index.mjs", "docs/.gitignore"]) {
+    assert.equal(make(good).ok, true, `${good} should be accepted`);
+  }
+});
