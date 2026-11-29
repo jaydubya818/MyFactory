@@ -91,3 +91,32 @@ test("authors default to the repository owner and invalid logins, timezones and 
   assert.throws(() => config({ FACTORY_OVERNIGHT_MAX_SPEND_USD: "abc" }), /must be a number/);
   assert.equal(config({ FACTORY_OVERNIGHT_ORIGIN: "http://localhost:8789" }).origin, "http://localhost:8789");
 });
+
+test("night keys roll over month and year boundaries and a same-day window keeps its own date", () => {
+  const c = config();
+  assert.equal(nightKey(new Date("2027-01-01T09:30:00Z"), c), "2026-12-31"); // 01:30 PST on Jan 1 belongs to Dec 31
+  assert.equal(nightKey(new Date("2026-12-01T09:30:00Z"), c), "2026-11-30"); // 01:30 PST on Dec 1 belongs to Nov 30
+  assert.equal(nightKey(new Date("2026-12-01T05:00:00Z"), c), "2026-11-30"); // 21:00 PST on Nov 30 is before the window but keys to its own date
+  const day = config({ FACTORY_OVERNIGHT_WINDOW: "01:00-05:00" });
+  assert.equal(nightKey(new Date("2027-01-01T09:30:00Z"), day), "2027-01-01"); // non-wrapping window: the local date
+});
+
+test("localClock follows daylight saving changes in the configured timezone", () => {
+  const winter = localClock(new Date("2026-12-01T09:30:00Z"), "America/Los_Angeles");
+  assert.deepEqual(winter, { date: "2026-12-01", minutes: 90 });
+  const summer = localClock(new Date("2026-07-01T09:30:00Z"), "America/Los_Angeles");
+  assert.deepEqual(summer, { date: "2026-07-01", minutes: 150 });
+  assert.deepEqual(localClock(new Date("2026-12-01T09:30:00Z"), "UTC"), { date: "2026-12-01", minutes: 570 });
+});
+
+test("guard checks run in order: disabled first, then window, then the night, then the pause", () => {
+  const off = config({ FACTORY_OVERNIGHT_ENABLED: "0" });
+  assert.equal(overnightGuard({ config: off, now: evening, ledger: {}, policy: { dispatchPaused: true } }).reason, "disabled");
+  const live = config({ FACTORY_OVERNIGHT_LIVE: "1", FACTORY_OVERNIGHT_TOKEN_FILE: "/t", FACTORY_OVERNIGHT_PRICING_REVISION: "r" });
+  const used = { nights: { "2026-11-15": { mode: "live", issue: 1 } } };
+  assert.equal(overnightGuard({ config: live, now: evening, ledger: used }).reason, "outside_window");
+  assert.equal(overnightGuard({ config: live, now: lateNight, ledger: used, policy: { dispatchPaused: true } }).reason, "night_used");
+  const dryUsed = { nights: { "2026-11-15": { mode: "dry-run", issue: 1 } } };
+  assert.equal(overnightGuard({ config: live, now: lateNight, ledger: dryUsed }).ok, true);
+  assert.equal(overnightGuard({ config: live, now: lateNight, ledger: {} }).night, "2026-11-15");
+});

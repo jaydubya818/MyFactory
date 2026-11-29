@@ -150,4 +150,15 @@ test("absolute paths, .git and parent-directory paths are rejected while globs a
   for (const good of ["docs/**/*.md", ".github/workflows/ci.yml", "apps/@scope/pkg/index.mjs", "docs/.gitignore"]) {
     assert.equal(make(good).ok, true, `${good} should be accepted`);
   }
+test("the objective comes from the Objective section, else the text before the first heading, else the title", () => {
+  const ctx = { repository: "a/b", repositoryPath: "/repo", baseSha: sha };
+  const rest = "## Acceptance criteria\n- ok\n\n## Allowed paths\n- docs/x.md\n\n## Checks\n- npm test\n";
+  const titled = issueToWork(issue(6, { body: `## Objective\nExplicit goal.\n\n${rest}` }), ctx);
+  assert.match(titled.input.description, /^Explicit goal\./);
+  const preface = issueToWork(issue(6, { body: `Preface text.\n\n${rest}` }), ctx);
+  assert.match(preface.input.description, /^Preface text\./);
+  const fallback = issueToWork(issue(6, { title: "Only a title", body: rest }), ctx);
+  assert.match(fallback.input.description, /^Only a title\n/);
+  assert.match(fallback.input.description, /Source issue: https:\/\/github\.com\/a\/b\/issues\/6/);
+  assert.match(fallback.input.description, /publication still requires owner approval/);
 });
