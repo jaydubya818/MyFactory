@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { issueToWork, listItems, listLabeledIssues, sections, selectIssue } from "../../../scripts/overnight/issues.mjs";
+import { attemptedIssues, issueToWork, listItems, listLabeledIssues, sections, selectIssue } from "../../../scripts/overnight/issues.mjs";
 
 const options = { label: "factory:overnight", holdLabel: "factory:hold", authors: ["jaydubya818"], ledger: {} };
 const issue = (number, extra = {}) => ({
@@ -163,4 +163,22 @@ test("absolute paths, .git and parent-directory paths are rejected while globs a
   for (const good of ["docs/**/*.md", ".github/workflows/ci.yml", "apps/@scope/pkg/index.mjs", "docs/.gitignore"]) {
     assert.equal(make(good).ok, true, `${good} should be accepted`);
   }
+});
+
+test("attemptedIssues counts only live nights with a valid integer issue number", () => {
+  const ledger = { nights: {
+    "2026-11-15": { mode: "live", issue: 38 },
+    "2026-11-16": { mode: "dry-run", issue: 39 },
+    "2026-11-17": { mode: "live", issue: "40" },
+    "2026-11-18": { mode: "live", issue: 41.5 },
+    "2026-11-19": { mode: "live" },
+    "2026-11-20": null,
+  } };
+  assert.deepEqual([...attemptedIssues(ledger)], [38]);
+});
+
+test("attemptedIssues tolerates a missing or empty ledger", () => {
+  assert.equal(attemptedIssues(undefined).size, 0);
+  assert.equal(attemptedIssues({}).size, 0);
+  assert.equal(attemptedIssues({ nights: {} }).size, 0);
 });
