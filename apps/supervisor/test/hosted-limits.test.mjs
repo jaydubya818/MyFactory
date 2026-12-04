@@ -54,20 +54,20 @@ test('per-Work ceiling: $1.30 admits, one micro-dollar more refuses', t => {
   assert.equal(guard.admit({ clientId: 'c', ownerScope: 'tester-a', workId: randomUUID(), ceilingMicrousd: 1_300_000 }), 'ADMITTED');
 });
 
-test('four Works per person, durable across restart, replay not counted, other people independent, never increased automatically', t => {
+test('no lifetime Work count: admissions are durable and counted across restart, replay not counted, bindings enforced', t => {
   const f = fixture(t);
   const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   for (const workId of ids) assert.equal(f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId, ceilingMicrousd: 1_000_000 }), 'ADMITTED');
   assert.equal(f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId: ids[0], ceilingMicrousd: 1_000_000 }), 'REPLAY');
-  assert.throws(() => f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId: randomUUID(), ceilingMicrousd: 1 }), /HOSTED_PERSON_WORK_LIMIT/);
+  assert.equal(f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId: randomUUID(), ceilingMicrousd: 1 }), 'ADMITTED');
   assert.throws(() => f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-b', workId: ids[0], ceilingMicrousd: 1_000_000 }), /BINDING_CONFLICT/);
   assert.throws(() => f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId: ids[1], ceilingMicrousd: 999_999 }), /BINDING_CONFLICT/);
   assert.equal(f.guard.admit({ clientId: 'myeve', ownerScope: 'tester-b', workId: randomUUID(), ceilingMicrousd: 1_000_000 }), 'ADMITTED');
   f.guard.close();
   const reopened = f.open();
   t.after(() => reopened.close());
-  assert.equal(reopened.worksAdmitted('myeve', 'tester-a'), 4);
-  assert.throws(() => reopened.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId: randomUUID(), ceilingMicrousd: 1 }), /HOSTED_PERSON_WORK_LIMIT/);
+  assert.equal(reopened.worksAdmitted('myeve', 'tester-a'), 5);
+  assert.equal(reopened.admit({ clientId: 'myeve', ownerScope: 'tester-a', workId: randomUUID(), ceilingMicrousd: 1 }), 'ADMITTED');
   assert.throws(() => reopened.admit({ clientId: '', ownerScope: 'tester-a', workId: randomUUID(), ceilingMicrousd: 1 }), /HOSTED_PERSON_REQUIRED/);
 });
 

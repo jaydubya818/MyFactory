@@ -4,7 +4,7 @@ import type { SpendReservation } from '../../../packages/storage/src/spend.ts';
 import type { GatewayLedger } from './spend-gateway.ts';
 
 /**
- * Host-side limits for hosted/tester metered Works (Jay's approval, 2026-11-05): $1.30 per Work, 4 Works per person, and a $25
+ * Host-side limits for hosted/tester metered Works (Jay's approval, 2026-11-05; lifetime Work count removed 2026-12-04): $1.30 per Work and a $25
  * calendar-month guard. These are CEILINGS: host configuration may lower them, never raise them, and nothing in this process raises
  * or resets them automatically. The $25/month cap on the OpenAI project itself is set by Jay in the OpenAI dashboard (not code); the
  * guard here is an independent host-side refusal so the Mac stops admitting before the provider-side cap would be the only stop.
@@ -92,7 +92,7 @@ export class HostedSpendGuard {
         if (prior.person_key !== person || prior.ceiling_microusd !== ceilingMicrousd) refuse('HOSTED_WORK_BINDING_CONFLICT');
         this.#db.exec('COMMIT'); return 'REPLAY';
       }
-      if (this.worksAdmitted(clientId, ownerScope) >= this.limits.maxWorksPerPerson) refuse('HOSTED_PERSON_WORK_LIMIT');
+      // 2026-12-04 (Jay): no lifetime per-person Work count. Money stays bounded by the per-Work ceiling and the monthly guard below.
       if (this.recordedMonthMicrousd() + ceilingMicrousd > this.limits.monthlyBudgetMicrousd) refuse('HOSTED_MONTHLY_BUDGET');
       const now = this.#now();
       this.#db.prepare('INSERT INTO hosted_work_admissions VALUES (?, ?, ?, ?, ?, ?, ?)')
