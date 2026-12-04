@@ -268,3 +268,25 @@ test('R9 repair round: after the productive step the repair gateway admits at mo
  assert.equal(f.calls,3);assert.equal(boundaries,1);assert.equal(progress,1,'implementation progress is asserted once, before the first repair call');
  const spend=f.ledger.read(f.binding.workId);assert.equal(spend.paidOperationsUsed,4);assert.equal(spend.completionReserveRemainingMicrousd,1200);
 });
+
+test('definite provider refusal (quota) settles at zero with a readable code; other failures stay UNKNOWN',async t=>{
+ const streamed=await fixture(t,(_req,res)=>{res.writeHead(200,{'content-type':'text/event-stream','x-request-id':'provider-refused'});
+  res.end('event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"insufficient_quota","message":"quota"}}}\n\n');});
+ const a=await streamed.call({model:'fixture-model',input:'hello',stream:true});
+ assert.equal(a.status,503);assert.match(await a.text(),/PROVIDER_REFUSED_INSUFFICIENT_QUOTA/);
+ let spend=streamed.ledger.read(streamed.binding.workId);
+ assert.equal(spend.status,'KNOWN');assert.equal(spend.operations[0].state,'settled');assert.equal(spend.operations[0].actualMicrousd,0);
+ const plain=await fixture(t,(_req,res)=>{res.writeHead(429,{'content-type':'application/json'});
+  res.end(JSON.stringify({error:{code:'insufficient_quota',type:'insufficient_quota',message:'quota'}}));});
+ assert.equal((await plain.call()).status,503);
+ spend=plain.ledger.read(plain.binding.workId);assert.equal(spend.status,'KNOWN');assert.equal(spend.operations[0].actualMicrousd,0);
+ const other=await fixture(t,(_req,res)=>{res.writeHead(200,{'content-type':'text/event-stream'});
+  res.end('data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_error"}}}\n\n');});
+ const c=await other.call({model:'fixture-model',input:'hello',stream:true});
+ assert.equal(c.status,503);assert.match(await c.text(),/PROVIDER_OUTCOME_UNKNOWN/);
+ assert.equal(other.ledger.read(other.binding.workId).status,'UNKNOWN');
+ const billed=await fixture(t,(_req,res)=>{res.writeHead(200,{'content-type':'text/event-stream'});
+  res.end('data: {"type":"response.failed","response":{"status":"failed","usage":{"input_tokens":5,"output_tokens":0},"error":{"code":"insufficient_quota"}}}\n\n');});
+ await billed.call({model:'fixture-model',input:'hello',stream:true});
+ assert.equal(billed.ledger.read(billed.binding.workId).status,'UNKNOWN');
+});

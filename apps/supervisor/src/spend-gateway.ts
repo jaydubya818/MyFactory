@@ -94,6 +94,30 @@ function completedResponse(body: Buffer, streaming: boolean): Record<string, unk
   return null;
 }
 
+/** Provider refusals that reject the request before generation (quota/billing/rate limit). Recognised only from an explicit error code with no usage anywhere in the body. */
+const NO_CHARGE_REFUSALS = new Set(['insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached', 'rate_limit_exceeded']);
+function definiteRefusal(body: Buffer, streaming: boolean): string | null {
+  const events: Record<string, unknown>[] = [];
+  if (!streaming) { try { events.push(JSON.parse(body.toString('utf8'))); } catch { return null; } }
+  else for (const line of body.toString('utf8').split(/\r?\n/)) if (line.startsWith('data: ')) { try { events.push(JSON.parse(line.slice(6))); } catch { /* ignore */ } }
+  const codeOf = (error: unknown): string | null => {
+    const e = error as Record<string, unknown> | undefined;
+    return typeof e?.code === 'string' ? e.code : typeof e?.type === 'string' ? e.type : null;
+  };
+  for (const event of events) {
+    const response = (event.response && typeof event.response === 'object' ? event.response : event) as Record<string, unknown>;
+    if (response.usage) return null;                                       // any usage means billing may have happened
+  }
+  for (const event of events) {
+    const response = event.response as Record<string, unknown> | undefined;
+    const code = event.type === 'response.failed' && response?.status === 'failed' ? codeOf(response.error)
+      : event.type === 'error' ? (typeof event.code === 'string' ? event.code : codeOf(event.error))
+      : !streaming && !event.type && event.error ? codeOf(event.error) : null;
+    if (code && NO_CHARGE_REFUSALS.has(code)) return code;
+  }
+  return null;
+}
+
 function authoritativeUsage(response: Record<string, unknown> | null): { input_tokens: number; output_tokens: number } | null {
   const usage = response?.usage;
   if (!usage || typeof usage !== 'object') return null;
@@ -250,6 +274,13 @@ export class SpendGateway {
       if(result.includes(Buffer.from(credential)))throw new Error('Provider credential echo denied');
       const completed = completedResponse(result, payload.stream === true);
       const usage = authoritativeUsage(completed);
+      const refusal = completed?.status === 'completed' ? null : definiteRefusal(result, payload.stream === true);
+      if (refusal) {
+        // Definitive provider refusal with no usage: nothing was billed. Settle at zero and report the provider's code.
+        await ledger.settle(operationId, 0, upstream.headers.get('x-request-id') ?? `refused:${operationId}`, { input_tokens: 0, output_tokens: 0 });
+        const refusedCode = `PROVIDER_REFUSED_${refusal.toUpperCase()}`;
+        record(refusedCode, 503); denied(response, 503, refusedCode, refusedCode); return;
+      }
       const providerRequestId = upstream.headers.get('x-request-id') ??
         (typeof completed?.id === 'string' ? completed.id : null);
       if(providerRequestId?.includes(credential))throw new Error('Provider credential echo denied');
