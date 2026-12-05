@@ -1,4 +1,5 @@
 import { assertLocalCapabilityAdmission } from "./capability-admission.ts";
+import { assertCompletionEvent } from "./completion-events.ts";
 import { repairLink, repairPrompt, ReviewRepair } from "./review-repair.ts";
 import { executionContext } from "./execution-context.ts";
 import { FEEDBACK_HARD_CAP, decideFeedback, pinnedSession, recoveredSession, resumePrompt, sessionConflict, terminalAmbiguity, usesBrowserProfile, type StopReason } from "./feedback-loop.ts";
@@ -1002,10 +1003,7 @@ export class JobManager {
           sandbox: 'read-only',
           signal,
           gateway: completion,
-          onEvent: event => {
-            const item=event.item as {type?:string}|undefined;
-            if(item && item.type!=='agent_message' && item.type!=='reasoning')throw Error('Completion tools are not permitted');
-          },
+          onEvent: event => { assertCompletionEvent(event.item as {type?:string;message?:unknown}|undefined); },
           onProcessStart: (processIdentity) => { this.#event(workOrder.id, run.id, 'agent.completion_process_started', processIdentity); },
         });
         currentConnection();
