@@ -318,4 +318,7 @@ test('bounded productive instructions carry the verbatimModuleSyntax and no-pyth
   assert.match(BOUNDED_PRODUCTIVE_INSTRUCTIONS, /Edit files with shell utilities through the shell tool/);
   assert.match(BOUNDED_PRODUCTIVE_INSTRUCTIONS, /apply_patch tool only if one is in your tool list; there is no apply_patch shell command/);
   assert.match(BOUNDED_PRODUCTIVE_INSTRUCTIONS, /do not run python or python3\./);
+  // Hosted runs 09eeeb4c, 67840236 and 82217ace (2026-12-05) failed on producer-written Playwright locators.
+  assert.match(BOUNDED_PRODUCTIVE_INSTRUCTIONS, /Playwright tests run in strict mode: every locator must match exactly one element/);
+  assert.match(BOUNDED_PRODUCTIVE_INSTRUCTIONS, /locate it again instead of reusing an earlier locator/);
 });

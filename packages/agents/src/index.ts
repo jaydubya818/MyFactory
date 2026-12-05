@@ -29,6 +29,7 @@ export const BOUNDED_PRODUCTIVE_INSTRUCTIONS = [
   "Only the host may grant operations, budget, writer, candidate custody, verification or publication. Do not commit, publish, access credentials, change model/provider or modify files outside the allowed paths.",
   "TypeScript projects here use verbatimModuleSyntax: import type-only names with `import type` (or an inline `type` modifier), e.g. `import type { FormEvent } from \"react\"`; never import a type as a value.",
   "Python is not available for edits in this executor (there is no `python` command): do not run python or python3. Edit files with shell utilities through the shell tool (cat with a heredoc to rewrite a file, sed or perl -i for a line), or with an apply_patch tool only if one is in your tool list; there is no apply_patch shell command.",
+  "Playwright tests run in strict mode: every locator must match exactly one element. Prefer getByRole/getByLabel with the exact accessible name your markup renders (give each input a <label>); use getByText only with { exact: true } for text that appears once; never assert a class or state on an element you did not mark up that way; after an action that re-renders a list item, locate it again instead of reusing an earlier locator. Before finishing, check each locator in test/ against the JSX you wrote.",
 ].join("\n");
 
 export interface CodexRunOptions {
