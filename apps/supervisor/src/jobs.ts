@@ -73,6 +73,7 @@ export interface JobDependencies {
 
 type VerificationWrites={assertCurrent:()=>void;check:FactoryStorage['insertCheck'];event:(type:string,payload:Record<string,unknown>)=>FactoryEvent};
 
+const EMPTY_PATCH_SHA256 = createHash('sha256').update('').digest('hex');
 const defaultDependencies: JobDependencies = {
   preflightCodex,
   runCodex,
@@ -328,7 +329,11 @@ export class JobManager {
     if (!result || !/^[a-f0-9]{40}$/.test(result.commit) || result.tree !== phase.expectedTree ||
         !/^[a-f0-9]{64}$/.test(result.diffSha256) || typeof result.diffPath !== 'string' ||
         !result.diffPath.startsWith('/') || result.diffPath.length > 4096 || !Array.isArray(result.changedPaths) ||
-        !result.changedPaths.length || result.changedPaths.length > 200) throw finalizationPolicyFailure(null);
+        result.changedPaths.length > 200) throw finalizationPolicyFailure(null);
+    // A no-change candidate is exactly the admitted input commit/tree with no changed paths and an empty patch; any other
+    // candidate must carry changes.
+    if (result.commit === run.inputCommit ? result.changedPaths.length !== 0 || result.diffSha256 !== EMPTY_PATCH_SHA256 ||
+        result.tree !== this.producer.snapshot(run)?.inputTree : !result.changedPaths.length) throw finalizationPolicyFailure(null);
     return result;
   }
 
@@ -1128,8 +1133,14 @@ export class JobManager {
           candidateCommit: check.candidateCommit,
         })))));
       finalWrites.assertCurrent();
-      const diffEvidence = await storeEvidence(this.dataDir, evidenceBinding, 'DiffEvidence', 'text/x-diff',
-        'factory-candidate-diff', await readFile(candidate.diffPath));
+      // A no-change candidate's patch is empty, and the evidence store holds no empty artifact: its DiffEvidence is an explicit
+      // no-change attestation bound to the same input commit, candidate and empty patch digest.
+      const patchBytes = await readFile(candidate.diffPath);
+      const noChange = candidate.commit === run.inputCommit;
+      if (noChange && (patchBytes.length !== 0 || candidate.changedPaths.length !== 0 || diffSha256 !== EMPTY_PATCH_SHA256)) throw finalizationPolicyFailure(null);
+      const diffEvidence = await storeEvidence(this.dataDir, evidenceBinding, 'DiffEvidence', noChange ? 'application/json' : 'text/x-diff',
+        'factory-candidate-diff', noChange ? Buffer.from(JSON.stringify({ schema: 'factory-no-change-diff/v1', inputCommit: run.inputCommit,
+          candidateCommit: candidate.commit, candidateTree: candidate.tree, changedPaths: [], patchSha256: EMPTY_PATCH_SHA256 })) : patchBytes);
       finalWrites.assertCurrent();
       const evidenceRefs = [testEvidence, diffEvidence];
       if (workOrder.workerProfile === 'browser') {

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { FactoryStorage } from '../../../packages/storage/src/index.ts';
 import type { Run, WorkOrder } from '../../../packages/contracts/src/index.ts';
 import { DEFAULT_VERIFICATION_IMAGE } from '../../../packages/verification/src/index.ts';
-import { LocalV4CandidatePolicy, candidatePolicyFailure } from './local-v4-candidate-policy.ts';
+import { LocalV4CandidatePolicy, candidatePolicyFailure, localV4CandidatePatchArgs } from './local-v4-candidate-policy.ts';
 import { performance } from 'node:perf_hooks';
 import { contextPolicyFailure, selectContextPhase, type ContextBasis, type ContextPhase } from './local-v4-context-policy.ts';
 import { checkpointPolicyFailure, checkpointIdentity, selectCheckpointPhase, type CheckpointBasis, type CheckpointPhase } from './local-v4-checkpoint-policy.ts';
@@ -126,7 +126,10 @@ function producerArtifacts(dataDir: string,run: Run,checks: ReturnType<FactorySt
     if (sha256(patch) !== p.diffSha256) throw new Error('Candidate patch changed');
     const object=(type: string,id: string) => localGit?localGit(['cat-file',type,id]):execFileSync('git',['-C',run.workspacePath,'cat-file',type,id],{maxBuffer:MAX_ARTIFACT_BYTES,timeout:10_000});
     const commit=object('commit',run.candidateCommit), tree=object('tree',p.candidateTree);
-    const patchArgs=['show','--format=','--binary','--no-ext-diff','--no-textconv',run.candidateCommit];
+    // A no-change candidate is the input commit itself: its patch is the empty diff from the input, never `git show` of that commit.
+    const noChange=run.candidateCommit===run.inputCommit;
+    if (noChange && (patch.length !== 0 || !Array.isArray(p.changedPaths) || p.changedPaths.length !== 0)) throw new Error('No-change candidate is not empty');
+    const patchArgs=localV4CandidatePatchArgs(run.inputCommit,run.candidateCommit);
     const actualPatch=localGit?localGit(patchArgs):execFileSync('git',['-C',run.workspacePath,...patchArgs],{maxBuffer:MAX_ARTIFACT_BYTES,timeout:10_000});
     if (!actualPatch.equals(patch)) throw new Error('Patch does not match candidate');
     add('candidate.commit','git-commit',commit,candidateEvent!.createdAt);

@@ -8,7 +8,8 @@ import {selectFinalizationPhase,planFinalizationCommit,finalizationPolicyFailure
 import {checkpointIdentity} from '../src/local-v4-checkpoint-policy.ts';
 import {requireStrictSourceOperations,contextPolicyKind,contextPolicyFailure} from '../src/local-v4-context-policy.ts';
 import {createLocalV4Preparation,bindLocalV4PreparationCapture} from '../src/local-v4-preparation.ts';
-const tree='1'.repeat(40),input='2'.repeat(40),command='public-check';
+// A changed candidate is a commit other than the input; the input commit is only a candidate with no changed paths.
+const tree='1'.repeat(40),input='2'.repeat(40),changedCommit='3'.repeat(40),command='public-check';
 const run={id:'public-run',workOrderId:'public-work',inputCommit:input,workspacePath:'/public-unused',attemptNumber:1};
 const execution={version:4,inputTree:'3'.repeat(40),sourceDigest:'public-source',configurationDigest:'public-config',configuration:{commands:[command]}};
 const identity=checkpointIdentity(run,execution);
@@ -62,7 +63,7 @@ const source=readFileSync(new URL('../src/jobs.ts',import.meta.url),'utf8'),ast=
 const cls=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='JobManager'),member=name=>cls.members.find(n=>n.name?.getText(ast)===name).getText(ast);
 function finalWrapper(){
  let resolve,calls=0;const pending=new Promise(done=>resolve=done),controller=new AbortController(),active={controller};
- const phase=fixture().phase,producer={assertVerificationInputReady(){throw Error('Unused input readiness in source fixture')},prepareVerificationInput(){throw Error('Unused input preparation in source fixture')},closeVerificationInput(){throw Error('Unused input close in source fixture')},snapshot:()=>({version:4}),context(){},assertProgress(){},checkpoint(){},commitCandidate:async(_run,_phase,fence)=>{calls++;fence();await pending;fence();return {commit:input,tree,diffPath:'/public-unused.patch',diffSha256:'a'.repeat(64),changedPaths:['sample.txt']}}};
+ const phase=fixture().phase,producer={assertVerificationInputReady(){throw Error('Unused input readiness in source fixture')},prepareVerificationInput(){throw Error('Unused input preparation in source fixture')},closeVerificationInput(){throw Error('Unused input close in source fixture')},snapshot:()=>({version:4}),context(){},assertProgress(){},checkpoint(){},commitCandidate:async(_run,_phase,fence)=>{calls++;fence();await pending;fence();return {commit:changedCommit,tree,diffPath:'/public-unused.patch',diffSha256:'a'.repeat(64),changedPaths:['sample.txt']}}};
  const code='class Probe {#active=new Map();constructor(){this.producer=producer;this.#active.set(run.workOrderId,active)} assertActive(){}\n'+member('#checkpointActive')+'\n'+member('#finalizationActive')+'\n'+member('#finalCandidate')+'\ninvoke(){return this.#finalCandidate(run,active,controller,phase,()=>{})}}';
  const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
  const Type=new Function('producer','active','controller','phase','run','finalizationPolicyFailure','checkpointPolicyFailure','requireStrictSourceOperations',js+'\nreturn Probe;')(producer,active,controller,phase,run,finalizationPolicyFailure,finalizationPolicyFailure,requireStrictSourceOperations);
@@ -70,7 +71,7 @@ function finalWrapper(){
 }
 for(const variant of ['unchanged','abort','replace controller'])test('actual fixed final wrapper: pending '+variant+' cannot return stale candidate',async()=>{
  const f=finalWrapper(),p=f.instance.invoke();assert.equal(f.calls,1);if(variant==='abort')f.controller.abort();if(variant==='replace controller')f.active.controller=new AbortController();f.resolve();
- if(variant==='unchanged')assert.equal((await p).commit,input);else await assert.rejects(p,{code:'local_finalization_hold'});
+ if(variant==='unchanged')assert.equal((await p).commit,changedCommit);else await assert.rejects(p,{code:'local_finalization_hold'});
 });
 test('actual fixed final wrapper: null returned data is HOLD, never ambient fallback',async()=>{
  const f=finalWrapper();f.producer.commitCandidate=async()=>null;await assert.rejects(f.instance.invoke(),{code:'local_finalization_hold'});

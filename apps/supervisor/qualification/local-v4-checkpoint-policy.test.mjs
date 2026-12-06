@@ -69,3 +69,41 @@ for(const variant of ['modify','create','delete'])test('actual typed checkpoint:
  assert.deepEqual(recheck,result);assert.deepEqual(indexIdentity(run),before);
  assert.equal(f.storage.listEvents(f.work.id).some(e=>['run.candidate_committed','run.ready_for_review','run.signed_result'].includes(e.type)),false);
 });
+const nextWorktree=async f=>{await f.preparation.resolveCommit(f.repo,f.inputCommit);return f.preparation.createTaskWorktree(f.repo,f.inputCommit,join(f.dir,'workspaces'))};
+const signedOrReady=f=>f.storage.listEvents(f.work.id).some(e=>['run.candidate_committed','run.ready_for_review','run.signed_result'].includes(e.type));
+const checkpointRow=(f,run,phase,tree)=>f.storage.appendEvent({workOrderId:f.work.id,runId:run.id,type:'run.implementation_checkpoint',payload:{contextVersion:1,checkpointVersion:1,productiveStep:1,agentResultEventId:phase.agentResultEventId,settlementEventId:phase.settlementEventId,tree,exportStatus:'ready',passed:true,checks:[{command:'synthetic-check',status:'passed'}]}});
+for(const variant of ['byte-identical rewrite','untouched'])test('no-change CAPTURE ('+variant+'): verified clean workspace checkpoints the exact input tree with no writes or quarantine',async t=>{
+ const f=fixture(t),run=await direct(f),before=indexIdentity(run),phase=frame(f,run),objects=f.git('count-objects','-v');
+ if(variant==='byte-identical rewrite')writeFileSync(join(run.workspacePath,'sample.txt'),'original\n');
+ const result=await f.bound.checkpoint(run,phase);
+ assert.deepEqual(result,{tree:f.inputTree,changedPaths:[]});
+ assert.deepEqual(indexIdentity(run),before);assert.equal(f.git('rev-parse','HEAD'),f.inputCommit);assert.equal(f.git('count-objects','-v'),objects);assert.equal(signedOrReady(f),false);
+ // RECHECK of the recorded no-change re-proves the same tree.
+ const checkpoint=checkpointRow(f,run,phase,result.tree);
+ assert.deepEqual(await f.bound.checkpoint(run,{...phase,kind:'RECHECK',checkpointEventId:checkpoint.id,expectedTree:result.tree}),result);
+ // Not quarantined and not left busy: the repository admits new Work.
+ assert.match(await nextWorktree(f),/workspaces/);assert.equal(signedOrReady(f),false);
+});
+test('no-change RECHECK: a change appearing after a no-change capture is a mismatch and holds the repository',async t=>{
+ const f=fixture(t),run=await direct(f),phase=frame(f,run);
+ const result=await f.bound.checkpoint(run,phase);assert.equal(result.tree,f.inputTree);
+ const checkpoint=checkpointRow(f,run,phase,result.tree);
+ writeFileSync(join(run.workspacePath,'sample.txt'),'late edit\n');
+ await assert.rejects(f.bound.checkpoint(run,{...phase,kind:'RECHECK',checkpointEventId:checkpoint.id,expectedTree:result.tree}),{code:'local_checkpoint_hold'});
+ await assert.rejects(nextWorktree(f),/LOCAL_V4_PREPARATION_RETAINED_HOLD/);
+});
+for(const variant of ['empty recheck','out-of-scope change'])test('ambiguous or invalid empty checkpoint keeps quarantine: '+variant,async t=>{
+ const f=fixture(t),run=await direct(f),phase=frame(f,run);let pending;
+ if(variant==='empty recheck'){
+  writeFileSync(join(run.workspacePath,'sample.txt'),'ordinary checkpoint edit\n');
+  const result=await f.bound.checkpoint(run,phase);
+  const checkpoint=f.storage.appendEvent({workOrderId:f.work.id,runId:run.id,type:'run.implementation_checkpoint',payload:{contextVersion:1,checkpointVersion:1,productiveStep:1,agentResultEventId:phase.agentResultEventId,settlementEventId:phase.settlementEventId,tree:result.tree,exportStatus:'ready',passed:true,checks:[{command:'synthetic-check',status:'passed'}]}});
+  writeFileSync(join(run.workspacePath,'sample.txt'),'original\n');
+  pending=f.bound.checkpoint(run,{...phase,kind:'RECHECK',checkpointEventId:checkpoint.id,expectedTree:result.tree});
+ } else {
+  writeFileSync(join(run.workspacePath,'other.txt'),'outside allowed paths\n');
+  pending=f.bound.checkpoint(run,phase);
+ }
+ await assert.rejects(pending,{code:'local_checkpoint_hold',status:503});
+ await assert.rejects(nextWorktree(f),/LOCAL_V4_PREPARATION_RETAINED_HOLD/);assert.equal(signedOrReady(f),false);
+});

@@ -33,9 +33,24 @@ export type CandidateMaterial = Readonly<{
   base: TextTree; candidate: TextTree; rawCommit: Buffer; rawTree: Buffer; patch: Buffer; numstat: Buffer;
 }>;
 
+/** The exact patch request for a candidate: its own commit diff, or for a no-change candidate (the input commit itself) the empty
+ * diff from the input. `git show` of the input commit would be the PREVIOUS change, never this candidate's patch. */
+export function localV4CandidatePatchArgs(inputCommit: string, candidateCommit: string): string[] {
+  return candidateCommit === inputCommit ? ['diff', '--binary', '--no-ext-diff', '--no-textconv', inputCommit, candidateCommit]
+    : ['show', '--format=', '--binary', '--no-ext-diff', '--no-textconv', candidateCommit];
+}
 /** Pure format validation. It cannot issue an accepted native material guard. */
 export function validateLocalV4CandidateMaterial(material: CandidateMaterial): void {
   const { base, candidate, rawCommit, rawTree, patch, numstat } = material;
+  // No-change: the candidate is the admitted input commit itself (no new commit), with the same tree and files and an empty diff.
+  if (candidate.inputCommit === base.inputCommit) {
+    if (!/^[a-f0-9]{40}$/.test(base.inputCommit) || candidate.inputTree !== base.inputTree || rawCommit.length > 65536 || rawTree.length > 65536 ||
+        objectHash('commit', rawCommit) !== base.inputCommit || objectHash('tree', rawTree) !== base.inputTree || patch.length !== 0 || numstat.length !== 0 ||
+        JSON.stringify(Object.entries(candidate.files).sort()) !== JSON.stringify(Object.entries(base.files).sort())) unsupported();
+    const commit = text(rawCommit), split = commit.indexOf('\n\n'), headers = commit.slice(0, split).split('\n');
+    if (split < 0 || headers[0] !== 'tree ' + base.inputTree || headers.filter(line => /^tree(?:\s|$)/.test(line)).length !== 1) unsupported();
+    return;
+  }
   if (!/^[a-f0-9]{40}$/.test(base.inputCommit) || !/^[a-f0-9]{40}$/.test(candidate.inputCommit) ||
       rawCommit.length > 65536 || rawTree.length > 65536 || objectHash('commit', rawCommit) !== candidate.inputCommit ||
       objectHash('tree', rawTree) !== candidate.inputTree || patch.length === 0 || patch.length > PATCH_BYTES || numstat.length > 65536) unsupported();
@@ -134,7 +149,7 @@ export class LocalV4CandidatePolicy {
       const requests: [string[], Buffer][] = [
         [['cat-file', 'commit', material.candidate.inputCommit], material.rawCommit],
         [['cat-file', 'tree', material.candidate.inputTree], material.rawTree],
-        [['show', '--format=', '--binary', '--no-ext-diff', '--no-textconv', material.candidate.inputCommit], material.patch],
+        [localV4CandidatePatchArgs(material.base.inputCommit, material.candidate.inputCommit), material.patch],
       ];
       const found = requests.find(([request]) => JSON.stringify(request) === JSON.stringify(args));
       if (!found) uncertain(); return Buffer.from(found[1]);

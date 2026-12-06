@@ -27,7 +27,7 @@ function fixture(){
  const manifest={protocol:codec.RESULT_PROTOCOL,keyId:'synthetic-key',producer:factoryId,operationId:codec.digest([codec.RESULT_PROTOCOL,factoryId,execution.requestId,execution.workOrderId,execution.runId]),execution,status:'COMPLETED',candidate:{commit:candidate,tree:candidateTreeId,base:inputCommit,patchDigest:codec.sha256(patch),commitArtifactId:'commit',treeArtifactId:'tree',patchArtifactId:'patch'},evidence,artifacts:artifactMetadata,evidenceDigest:codec.digest(evidence),artifactDigest:codec.digest(artifactMetadata),completedAt:'2026-10-26T10:00:00.300Z',issuedAt:'2026-10-26T10:00:00.400Z'};
  const {version,workspace,capturedAt,...expected}=structuredClone(execution);
  const key={factoryId,keyId:manifest.keyId,publicKey:pair.publicKey.export({type:'spki',format:'pem'}).toString(),activeFrom:'2020-01-01T00:00:00Z',notAfter:'2099-01-01T00:00:00Z'};
- return {manifest,artifacts,expected,privateKey:pair.privateKey,options:{expected,keys:[key],now},request};
+ return {manifest,artifacts,expected,privateKey:pair.privateKey,options:{expected,keys:[key],now},request,raw:{base,inputTree,candidateTree}};
 }
 // Deliberately signs hostile synthetic data to test receiver validation, not
 // merely the producer signer's refusal to construct an invalid envelope.
@@ -130,4 +130,34 @@ test('paired explicit V4 codecs produce identical bytes and cross-verify the sam
  const a=codec.signLocalResultV4(f.manifest,f.artifacts,f.privateKey),b=peer.signLocalResultV4(f.manifest,f.artifacts,f.privateKey);
  assert.deepEqual(a,b);assert.deepEqual(codec.verifyLocalResultV4(b,f.options),peer.verifyLocalResultV4(a,f.options));
  for(const change of [(m)=>m.execution.inputTree=null,(m)=>m.verification=null,(m)=>m.execution.workspace.path='relative']){const r=rawSigned(f,change);assert.throws(()=>codec.verifyLocalResultV4(r,f.options));assert.throws(()=>peer.verifyLocalResultV4(r,f.options));}
+});
+// No-change: the candidate is the admitted input commit itself (commit == base), with the input tree and an empty patch.
+function noChange(f,{tree=f.raw.inputTree,patch=Buffer.alloc(0),commit=f.raw.base}={}){
+ const m=structuredClone(f.manifest),e=m.execution,log=Buffer.from(f.artifacts.find(a=>a.id==='check').base64,'base64');
+ const meta=[['commit','git-commit',commit],['tree','git-tree',tree],['patch','patch',patch],['check','check-log',log]];
+ m.artifacts=meta.map(([id,,bytes])=>({...m.artifacts.find(a=>a.id===id),candidateCommit:e.inputCommit,sha256:codec.sha256(bytes),size:bytes.length}));
+ m.evidence=m.evidence.map(c=>({...c,candidateCommit:e.inputCommit}));
+ m.candidate={...m.candidate,commit:e.inputCommit,tree:objectId('tree',tree),base:e.inputCommit,patchDigest:codec.sha256(patch)};
+ m.evidenceDigest=codec.digest(m.evidence);m.artifactDigest=codec.digest(m.artifacts);
+ return {manifest:m,artifacts:meta.map(([id,,bytes])=>({id,base64:bytes.toString('base64')}))};
+}
+test('no-change V4: commit == base with the input tree and an empty patch signs and verifies',()=>{
+ const f=fixture(),n=noChange(f),result=codec.signLocalResultV4(n.manifest,n.artifacts,f.privateKey),read=codec.verifyLocalResultV4(result,f.options);
+ assert.deepEqual([read.manifest.candidate.commit,read.manifest.candidate.base,read.manifest.candidate.tree],[f.expected.inputCommit,f.expected.inputCommit,f.expected.inputTree]);
+ assert.equal(read.manifest.candidate.patchDigest,codec.sha256(Buffer.alloc(0)));
+});
+test('no-change V4: a non-empty patch, another tree or a non-input commit is refused by signer and receiver',()=>{
+ const f=fixture();
+ for(const [name,n] of [['patch',noChange(f,{patch:Buffer.from('Synthetic inert patch\n')})],['tree',noChange(f,{tree:f.raw.candidateTree})]]){
+  assert.throws(()=>codec.signLocalResultV4(n.manifest,n.artifacts,f.privateKey),/Invalid no-change candidate/,name);
+  const m=n.manifest,encoded=Buffer.from(codec.canonical(m)).toString('base64url');
+  const hostile={protocol:codec.RESULT_PROTOCOL,encoded,signature:sign(null,Buffer.from(codec.RESULT_PROTOCOL+'\0'+encoded),f.privateKey).toString('base64url'),manifestDigest:codec.digest(m),artifacts:n.artifacts};
+  assert.throws(()=>codec.verifyLocalResultV4(hostile,f.options),/Invalid no-change candidate/,name);
+ }
+ // Commit bytes that are not the admitted input commit cannot claim commit == base.
+ const forged=noChange(f,{commit:Buffer.from(f.raw.base.toString().replace('Synthetic admitted input','Forged input'))});
+ assert.throws(()=>codec.signLocalResultV4(forged.manifest,forged.artifacts,f.privateKey),/Git object digest mismatch/);
+ // An ordinary candidate still needs its parent to be the base.
+ const ordinary=structuredClone(f.manifest);ordinary.candidate.base=ordinary.execution.inputCommit;
+ assert.doesNotThrow(()=>codec.signLocalResultV4(ordinary,f.artifacts,f.privateKey));
 });

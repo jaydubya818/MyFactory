@@ -19,7 +19,7 @@ import { checkpointPolicyFailure, checkpointPolicyKind, checkpointFormatRefused,
   type CheckpointBasis, type CheckpointResult } from './local-v4-checkpoint-policy.ts';
 import { finalizationPolicyFailure, finalizationFormatRefused, finalizationUncertain, planFinalizationCommit,
   type FinalizationBasis, type FinalizationResult, type FinalizationFence } from './local-v4-finalization-policy.ts';
-import { validateLocalV4CandidateMaterial, candidatePolicyKind } from './local-v4-candidate-policy.ts';
+import { validateLocalV4CandidateMaterial, candidatePolicyKind, localV4CandidatePatchArgs } from './local-v4-candidate-policy.ts';
 import { verificationInputFailure,verificationInputHold,verificationInputFence,verificationCheckpointKey,
   type VerificationInputBasis,type VerificationInputLease,type VerificationInputFence } from './local-v4-verification-input-policy.ts';
 
@@ -461,8 +461,10 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
       const base = await tree(input.inputCommit), candidate = await tree(input.candidateCommit);
       if (base.inputTree !== input.inputTree || candidate.inputTree !== input.candidateTree) hold();
       const rawCommit = observed.get('commit'), rawTree = observed.get('tree'); if (!rawCommit || !rawTree) hold();
-      const patch = await observe(['show', '--format=', '--binary', '--no-ext-diff', '--no-textconv', input.candidateCommit], 2 * 1024 * 1024);
-      const numstat = await observe(['show', '--format=', '--numstat', '-z', '--no-ext-diff', '--no-textconv', input.candidateCommit], 65536);
+      const noChange = input.candidateCommit === input.inputCommit;
+      const patch = await observe(localV4CandidatePatchArgs(input.inputCommit, input.candidateCommit), 2 * 1024 * 1024);
+      const numstat = await observe(noChange ? ['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', input.inputCommit, input.candidateCommit]
+        : ['show', '--format=', '--numstat', '-z', '--no-ext-diff', '--no-textconv', input.candidateCommit], 65536);
       checkRepository(r); budget(deadline);
       return Object.freeze({ base, candidate, rawCommit, rawTree, patch: Buffer.from(patch), numstat: Buffer.from(numstat) });
     } catch (error) { quarantined.add(input.repository); throw error; }
@@ -639,10 +641,41 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
         if (plan.tree !== expected.inputTree || JSON.stringify(Object.entries(expected.files).sort()) !== JSON.stringify(Object.entries(initial.files).sort())) finalizationUncertain();
         const status = await observe(statusArgs, 65536);
         let reported: string[];
-        try { reported = liveProgressPaths(status, basis.execution.configuration.allowedPaths); }
+        try { reported = status.length ? liveProgressPaths(status, basis.execution.configuration.allowedPaths) : []; }
         catch { finalizationFormatRefused(); }
         const changedPaths = [...new Set([...Object.keys(base.files), ...Object.keys(initial.files)])]
           .filter(path => base.files[path] !== initial.files[path]).sort();
+        // No-change finalization: the settled expected tree is the input tree and the worktree is positively clean and stable.
+        // The candidate is the admitted input commit itself. Nothing is written to the repository (no object, HEAD, index or ref);
+        // only an empty patch artifact is recorded outside it. Any other empty or mismatched case still refuses below.
+        if (!status.length && !changedPaths.length && expected.inputTree === base.inputTree) {
+          const rawCommit = await object('commit', repository.commit, 65536), rawTree = await object('tree', base.inputTree, 65536);
+          const patch = await observe(['diff', '--binary', '--no-ext-diff', '--no-textconv', repository.commit, expected.inputTree], 2 * 1024 * 1024);
+          const numstat = await observe(['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', repository.commit, expected.inputTree], 65536);
+          validateLocalV4CandidateMaterial({ base, candidate: base, rawCommit, rawTree, patch, numstat });
+          const artifacts = join(dataDir, 'artifacts'), runArtifacts = join(artifacts, basis.run.id);
+          if (!/^[a-f0-9-]{36}$/.test(basis.run.id)) finalizationUncertain();
+          directory(dataDir); const artifactsIdentity = directory(artifacts), runArtifactsIdentity = directory(runArtifacts);
+          const stable = async () => scan().identity === initial.identity && status.equals(await observe(statusArgs, 65536)) && peers() === oldPeers &&
+            refs.equals(await observe(['for-each-ref', '--format=%(refname)%00%(objectname)'], 65536));
+          if (!await stable()) finalizationUncertain();
+          fence(); core();
+          const evidenceDir = join(runArtifacts, 'finalization-' + randomUUID()); mkdirSync(evidenceDir, { mode: 0o700 });
+          const evidenceIdentity = directory(evidenceDir), diffPath = join(evidenceDir, 'candidate.patch');
+          fence(); core();
+          const fd = openSync(diffPath, constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_WRONLY, 0o600);
+          try {
+            fence(); core(); fsyncSync(fd); fence(); core();
+            const value = fstatSync(fd); owner(value); if (!value.isFile() || value.size !== 0 || (value.mode & 0o777) !== 0o600) finalizationUncertain();
+          } finally { closeSync(fd); }
+          fence(); core(); const artifact = file(diffPath, 2 * 1024 * 1024);
+          if (artifact.bytes.length !== 0 || directory(evidenceDir) !== evidenceIdentity || directory(artifacts) !== artifactsIdentity ||
+              directory(runArtifacts) !== runArtifactsIdentity || !await stable()) finalizationUncertain();
+          absent(join(w.admin!, 'HEAD.lock')); absent(join(w.admin!, 'index.lock')); absent(logPath + '.lock');
+          sameFile(diffPath, artifact, 2 * 1024 * 1024); fence(); core(); w.state = 'finalized';
+          finalOutputs.set(w,{commit:repository.commit,tree:base.inputTree,index:w.index!,mainHead:mainHead!});
+          return Object.freeze({ commit: repository.commit, tree: base.inputTree, changedPaths: [] as string[], diffPath, diffSha256: artifact.digest });
+        }
         if (!changedPaths.length || JSON.stringify(changedPaths) !== JSON.stringify(reported.sort())) finalizationFormatRefused();
         const commitPlan = planFinalizationCommit(repository.commit, expected.inputTree, basis.settledAt); candidateId = commitPlan.commit;
         const patch = await observe(['diff', '--binary', '--no-ext-diff', '--no-textconv', repository.commit, expected.inputTree], 2 * 1024 * 1024);
@@ -756,11 +789,23 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
         const statusArgs = ['--git-dir=' + w.admin!, '--work-tree=' + w.path, 'status', '--porcelain=v1', '-z', '--untracked-files=all'];
         const status = await observe(statusArgs, 65536);
         let statusPaths: string[];
-        try { statusPaths = liveProgressPaths(status, basis.execution.configuration.allowedPaths); }
+        // Empty genuine status parses as no paths here; every empty case except the verified no-change below still refuses.
+        try { statusPaths = status.length ? liveProgressPaths(status, basis.execution.configuration.allowedPaths) : []; }
         catch { checkpointFormatRefused(); }
         const before = scan();
         const changedPaths = [...new Set([...Object.keys(original.files), ...Object.keys(before.files)])]
           .filter(path => original.files[path] !== before.files[path]).sort();
+        // A positively verified clean workspace is a no-change checkpoint: empty genuine status, scanned files identical to the input
+        // tree, a planned tree equal to the input tree, and a repeated identical scan and status. CAPTURE records it; RECHECK only
+        // re-proves a recorded no-change. It writes nothing. Every other empty, ambiguous or mismatched case still refuses below.
+        if (!status.length && !changedPaths.length && (basis.phase.kind === 'CAPTURE' || basis.phase.expectedTree === original.inputTree)) {
+          const plan = await planCheckpoint(before.files, deadline);
+          if (plan.tree !== original.inputTree || plan.tree !== basis.execution.inputTree ||
+              scan().identity !== before.identity || !status.equals(await observe(statusArgs, 65536))) checkpointUncertain();
+          current();
+          if (basis.phase.kind === 'CAPTURE') checkpointOutputs.set(verificationCheckpointKey(basis.run, basis.execution, basis.phase), original.inputTree);
+          return Object.freeze({ tree: original.inputTree, changedPaths: [] as string[] });
+        }
         // All source data must agree with genuine status, including ignored data.
         if (!changedPaths.length || JSON.stringify(changedPaths) !== JSON.stringify([...statusPaths].sort())) checkpointFormatRefused();
         const plan = await planCheckpoint(before.files, deadline);

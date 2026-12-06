@@ -357,6 +357,9 @@ export function validateLocalResultManifestV4(value: unknown): asserts value is 
     }
     requireValue(value.artifacts.every(a => a.candidateCommit === candidate.commit) && value.evidence.every(c => c.candidateCommit === candidate.commit), 'Cross-candidate data');
     requireValue(value.artifacts.length === value.evidence.length + 3, 'Unbound artifact');
+    // No-change: the candidate is the admitted input commit itself, with the input tree and an empty patch. Nothing else may equal its base.
+    if (candidate.commit === candidate.base) requireValue(candidate.tree === e.inputTree && candidate.patchDigest === sha256(Buffer.alloc(0)) &&
+      value.artifacts.find(a => a.id === candidate.patchArtifactId)?.size === 0, 'Invalid no-change candidate');
   } else requireValue(value.artifacts.length === 0 && value.evidence.length === 0, 'Artifacts without candidate');
   if (value.status === 'COMPLETED') {
     requireValue(value.candidate !== null && value.evidence.length > 0 && value.evidence.every(c => c.status === 'passed'), 'Incomplete success');
@@ -382,7 +385,9 @@ function verifyLocalArtifactBytesV4(m: LocalResultManifestV4, artifacts: SignedR
     const objectId = (type: string, b: Buffer, id: string) => createHash(id.length === 40 ? 'sha1' : 'sha256').update(`${type} ${b.length}\0`).update(b).digest('hex');
     requireValue(objectId('commit',commit,c.commit) === c.commit && objectId('tree',tree,c.tree) === c.tree, 'Git object digest mismatch');
     const headers = commit.toString('utf8').split('\n\n')[0].split('\n');
-    requireValue(headers[0] === `tree ${c.tree}` && headers.filter(h => h.startsWith('parent ')).join('\n') === `parent ${c.base}`, 'Candidate tree/base mismatch');
+    // A no-change candidate IS its base (the object digest above proves the bytes are that commit), so it has no parent equal to itself.
+    const noChange = c.commit === c.base && bytes.get(c.patchArtifactId)?.length === 0;
+    requireValue(headers[0] === `tree ${c.tree}` && (noChange || headers.filter(h => h.startsWith('parent ')).join('\n') === `parent ${c.base}`), 'Candidate tree/base mismatch');
   }
 }
 
