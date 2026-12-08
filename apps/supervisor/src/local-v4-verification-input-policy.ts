@@ -23,8 +23,14 @@ class VerificationInputError extends ActionError {
   constructor(){super('Local verification input is unavailable; investigation is required','local_verification_input_hold',503);}
 }
 export function verificationInputKind(error:unknown){return error instanceof VerificationInputError || error instanceof Error&&denied.has(error)?'uncertain':null;}
-export function verificationInputFailure(error:unknown):Error{return error instanceof Error&&(error instanceof VerificationInputError||denied.has(error))?error:new VerificationInputError();}
-export function verificationInputHold():never{throw new VerificationInputError();}
+/** Diagnostics only (stderr, no data): which check or underlying error became the generic hold. Grants no authority and changes no decision. */
+const where=()=>(new Error().stack??'').split('\n').slice(3,6).map(line=>line.trim().replace(/^at /,'').replace(/\(.*\/([^/]+:\d+):\d+\)/,'($1)')).join(' < ');
+export function verificationInputFailure(error:unknown):Error{
+  if(error instanceof Error&&(error instanceof VerificationInputError||denied.has(error)))return error;
+  console.error('[local-verification-input-hold] underlying',error instanceof Error?`${error.name}: ${error.message}`.slice(0,300):typeof error,'@',where());
+  return new VerificationInputError();
+}
+export function verificationInputHold():never{console.error('[local-verification-input-hold] raised @',where());throw new VerificationInputError();}
 /** Required synchronous denial only; no returned value is evidence or authority. */
 export function verificationInputFence(fence:unknown):void{
   if(typeof fence!=='function')verificationInputHold();

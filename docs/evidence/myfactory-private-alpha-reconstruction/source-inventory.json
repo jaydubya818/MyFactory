@@ -767,9 +767,9 @@
       "sha256": "3f18a58cf0773670175f0b1185ecec161737104f40ec65a2a5a09dd4c36eb725"
     },
     "apps/supervisor/src/local-v4-verification-input-policy.ts": {
-      "sha256": "6a8d3caebdda88fc69e45bcf82d36f91beecf4ae01c4587ccc9f54a0900d6444",
+      "sha256": "aaf9b2bb5b38d9a3e7391dceb18cd3bb6d13836d7316f87beb9b6e2b076d084d",
       "classification": "BOUNDED_VERIFICATION_SOURCE_INPUT",
-      "authorityBoundary": " Verification input component: fixed original-capture/phase-bound full B1 source data and private one-use leases for explicit trusted backend fixtures only. Genuine retained current-dispatch identity/authority and mandatory synchronous void fences cross the execution handoff and awaits. Native defaults hold before model work; no filesystem materialization, ambient strict export/whitespace fallback, private acceptance, native guard, financial/UNKNOWN release, installed or release authority. Five-round repair: step type widened to 1..6 (ProductiveStep); verification input binding is otherwise unchanged."
+      "authorityBoundary": " Verification input component: fixed original-capture/phase-bound full B1 source data and private one-use leases for explicit trusted backend fixtures only. Genuine retained current-dispatch identity/authority and mandatory synchronous void fences cross the execution handoff and awaits. Native defaults hold before model work; no filesystem materialization, ambient strict export/whitespace fallback, private acceptance, native guard, financial/UNKNOWN release, installed or release authority. Five-round repair: step type widened to 1..6 (ProductiveStep); verification input binding is otherwise unchanged. Diagnostics: the generic verification-input hold now logs its raising site or underlying error message to stderr (no payload, no data); no decision, authority or spend change."
     },
     "apps/supervisor/src/local-v4-source-artifact.ts": {
       "sha256": "b31bb67ad5f6da698f55791dba02b0e1d4f3671a2634826e186225d1b316836c",
