@@ -2,7 +2,7 @@ import { assertLocalCapabilityAdmission } from "./capability-admission.ts";
 import { assertCompletionEvent } from "./completion-events.ts";
 import { repairLink, repairPrompt, ReviewRepair } from "./review-repair.ts";
 import { executionContext } from "./execution-context.ts";
-import { FEEDBACK_HARD_CAP, decideFeedback, pinnedSession, recoveredSession, resumePrompt, sessionConflict, terminalAmbiguity, usesBrowserProfile, type StopReason } from "./feedback-loop.ts";
+import { FEEDBACK_HARD_CAP, decideFeedback, pinnedSession, recoveredSession, resumePrompt, roundHistory, sessionConflict, terminalAmbiguity, usesBrowserProfile, type StopReason } from "./feedback-loop.ts";
 import { buildFailureReport } from "../../../packages/verification/src/failure-report.ts";
 import { mkdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -24,6 +24,7 @@ import { checkpointIdentity, checkpointPolicyFailure, checkpointPolicyKind, type
 import { finalizationPolicyFailure, finalizationPolicyKind, type FinalizationPhase } from './local-v4-finalization-policy.ts';
 import {verificationInputFailure,verificationInputHold,verificationInputFence,verificationInputKind,
   type VerificationInputPhase,type VerificationInputLease,type VerificationSourceData,type SourceArtifactDescriptor} from './local-v4-verification-input-policy.ts';
+import { LOCAL_V4_MAX_PRODUCTIVE_STEPS, LOCAL_V4_MAX_REPAIR_ROUNDS, type ProductiveStep } from "./local-v4-steps.ts";
 
 interface ActiveJob {
   workOrderId: string;
@@ -807,8 +808,9 @@ export class JobManager {
           throw Error('Completion eligibility checks failed or unavailable');
         }
       }
-      // The ordered LOCAL_V4 path keeps its two-operation structure (one feedback round); development routes may use more.
-      const lastStep=strictFinalization?2:FEEDBACK_HARD_CAP+1;
+      // Strict LOCAL_V4 allows up to LOCAL_V4_MAX_REPAIR_ROUNDS corrective resumes of the same session; each resume is still admitted by
+      // the ledger (nextProductive), so the plan, the per-round call allowance and the Work ceiling bound what actually runs.
+      const lastStep=strictFinalization?LOCAL_V4_MAX_PRODUCTIVE_STEPS:FEEDBACK_HARD_CAP+1;
       for(let productiveStep=Math.max(1,priorResponses);productiveStep<=lastStep;productiveStep++){
       currentConnection();
       // Feedback resumes the SAME coding session; the identity is pinned the first time the host sees it.
@@ -908,7 +910,7 @@ export class JobManager {
               ? 'EXISTING_NATIVE_GUARD_RETURNED' : 'TRUSTED_IN_PROCESS_CALLBACK_RETURNED',
           });
         }
-        const checkpointFrame = { productiveStep: productiveStep as 1 | 2, agentResultEventId: agentResult.id, settlementEventId: settlement?.id ?? 0 };
+        const checkpointFrame = { productiveStep: productiveStep as ProductiveStep, agentResultEventId: agentResult.id, settlementEventId: settlement?.id ?? 0 };
         currentConnection();
         checkedTree=(await this.#implementationCheckpoint(run,active,controller,{kind:'CAPTURE',...checkpointFrame},workOrder.allowedPaths,artifactDir)).tree;
         currentConnection();
@@ -952,7 +954,7 @@ export class JobManager {
           if(!report){if(!unknownRecorded)stop('UNKNOWN_OUTCOME',null);throw Error('Completion eligibility checks failed or unavailable');}
           if(!reportRecorded)this.#event(workOrder.id,run.id,'feedback.report_issued',{step:productiveStep,tree:checkedTree,digest:report.digest,outcome:report.outcome,report});
           const decision=decideFeedback({events:this.storage.listEvents(workOrder.id),runId:run.id,step:productiveStep,currentTree:checkedTree,report,
-            policy:{authorized:!!active.gateway.nextProductive,maxRounds:strictFinalization?1:FEEDBACK_HARD_CAP}});
+            policy:{authorized:!!active.gateway.nextProductive,maxRounds:strictFinalization?LOCAL_V4_MAX_REPAIR_ROUNDS:FEEDBACK_HARD_CAP}});
           if(decision.action!=='RESUME'){stop(decision.action==='STOP'?decision.reason:'STALE_RESULT',report.digest);throw Error('Completion eligibility checks failed or unavailable');}
           currentConnection();
           const treeNow:string=checkedTree;
@@ -978,7 +980,7 @@ export class JobManager {
           // Recorded BEFORE the send: a crash after this point is an unsettled paid outcome that is never resent.
           this.#event(workOrder.id,run.id,'feedback.resume_requested',{key:decision.key,round:decision.round,step:productiveStep,tree:checkedTree,threadId:sessionId,mode:'RESUME_SAME_SESSION'});
           pendingFeedbackKey=decision.key;
-          productivePrompt=resumePrompt(report,decision.round);
+          productivePrompt=resumePrompt(report,decision.round,roundHistory(this.storage.listEvents(workOrder.id),run.id));
           productiveConnection={...active.gateway,...admitted};
           currentConnection();
           this.#event(workOrder.id,run.id,'run.productive_repair_admitted',{productiveStep:productiveStep+1,checkedTree,feedback:JSON.stringify(report),
@@ -997,7 +999,7 @@ export class JobManager {
         currentConnection();
         const completionStarted = this.#event(workOrder.id, run.id, 'run.completion_started', {phase:'completion',
           ...(this.producer?.context ? {contextVersion:1,checkpointEventId:checkpoint.id,productiveClosedEventId:closed.id,productiveStep} : {})});
-        const completionContext = await this.#sourceContext(run,workOrder.allowedPaths,{kind:'COMPLETION',checkpointEventId:checkpoint.id,productiveClosedEventId:closed.id,completionStartedEventId:completionStarted.id,productiveStep:productiveStep as 1|2,tree:checkedTree});
+        const completionContext = await this.#sourceContext(run,workOrder.allowedPaths,{kind:'COMPLETION',checkpointEventId:checkpoint.id,productiveClosedEventId:closed.id,completionStartedEventId:completionStarted.id,productiveStep:productiveStep as ProductiveStep,tree:checkedTree});
         currentConnection();
         const completed = await this.dependencies.runCodex({
           workspacePath: run.workspacePath,
@@ -1012,7 +1014,7 @@ export class JobManager {
           onProcessStart: (processIdentity) => { this.#event(workOrder.id, run.id, 'agent.completion_process_started', processIdentity); },
         });
         currentConnection();
-        const completionLinks = {productiveStep:productiveStep as 1|2,checkpointEventId:checkpoint.id,
+        const completionLinks = {productiveStep:productiveStep as ProductiveStep,checkpointEventId:checkpoint.id,
           productiveClosedEventId:closed.id,completionStartedEventId:completionStarted.id};
         const completionResult = this.#event(workOrder.id, run.id, 'run.completion_result', {status:completed.status,eventsPath:completed.eventsPath,
           ...(strictCheckpoint ? {finalizationVersion:1,completionEligible:completed.success && !signal.aborted,...completionLinks} : {})});

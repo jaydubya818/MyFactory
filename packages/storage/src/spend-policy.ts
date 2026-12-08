@@ -117,12 +117,19 @@ export function assertCompletionOperations(operations: SpendOperation[], binding
       if (operations.some(op => op.phase === 'completion'))
         throw new Error('Completion already consumed');
 }
-/** Repair round (R9, owner approval 2026-11-17): after the single productive step, the bounded repair round may use at most this many
+/** Repair round (R9, owner approval 2026-11-17): after the single productive step, a bounded repair round may use at most this many
  *  model calls. Every call is still reserved at the full conservative per-operation amount BEFORE it is sent, against the remaining
- *  productive headroom (assertReservation: hard Work ceiling and protected completion reserve unchanged). */
+ *  productive headroom (assertReservation: hard Work ceiling and protected completion reserve unchanged).
+ *  This is a PER-ROUND call allowance; it is not the number of corrective iterations. */
 export const REPAIR_ROUND_MAX_MODEL_CALLS = 3;
+/** Corrective iterations (owner approval 2026-12-07): up to this many repair rounds per Work, each a resume of the same coding session
+ *  after the host re-ran the implementation-visible checks. A round uses at most REPAIR_ROUND_MAX_MODEL_CALLS calls; the hard Work
+ *  ceiling and the protected completion reserve still decide, at reservation time, whether any call is admitted. */
+export const REPAIR_MAX_ROUNDS = 5;
+/** Upper bound of the productive plan: the first step plus every round at its full call allowance. */
+export const MAX_PRODUCTIVE_OPERATIONS = 1 + REPAIR_MAX_ROUNDS * REPAIR_ROUND_MAX_MODEL_CALLS;
 /** Productive operations the static plan check must fund conservatively up front: the productive step plus the first repair call.
- *  Further repair calls (plans of 3..1+REPAIR_ROUND_MAX_MODEL_CALLS) are admitted only from remaining headroom at reservation time. */
+ *  Further repair calls (plans of 3..MAX_PRODUCTIVE_OPERATIONS) are admitted only from remaining headroom at reservation time. */
 export function guaranteedProductiveOperations(planned: number): number { return Math.min(planned, 2); }
 export function validateBudget(binding: Pick<SpendBinding, "workId" | "workGeneration" | "requestId" | "workOrderId">, ceilingMicrousd: number, deadline: string, plan: SpendPlan | undefined, now = Date.now()): void {
     const { workId, workGeneration, requestId, workOrderId } = binding;
@@ -138,7 +145,7 @@ export function validateBudget(binding: Pick<SpendBinding, "workId" | "workGener
       for (const name of ['perOperationReserveMicrousd', 'plannedProductiveOperations',
         'plannedCompletionOperations', 'maxPaidOperations', 'completionReserveMicrousd'] as const) positive(plan[name], name);
       if (plan.maxPaidOperations !== plan.plannedProductiveOperations + plan.plannedCompletionOperations ||
-        plan.plannedProductiveOperations > 1 + REPAIR_ROUND_MAX_MODEL_CALLS ||
+        plan.plannedProductiveOperations > MAX_PRODUCTIVE_OPERATIONS ||
         !Number.isSafeInteger(plan.plannedProductiveOperations * plan.perOperationReserveMicrousd) ||
         !Number.isSafeInteger(plan.plannedCompletionOperations * plan.perOperationReserveMicrousd) ||
         plan.plannedCompletionOperations * plan.perOperationReserveMicrousd > plan.completionReserveMicrousd ||

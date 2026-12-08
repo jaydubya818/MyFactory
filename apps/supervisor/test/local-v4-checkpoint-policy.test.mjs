@@ -21,17 +21,19 @@ const cp = (id, resultId, settlementId, step, passed) => row(id, 'run.implementa
   tree: root, passed, exportStatus: 'ready', checks: [{ command, status: passed ? 'passed' : 'failed' }],
 });
 function fixture(step = 1, recheck = false) {
-  const events = [row(1, 'run.implementing'), result(2, 1), settled(3, 2, 1)];
-  if (step === 2) events.push(cp(4, 2, 3, 1, false), row(5, 'run.productive_repair_admitted', {
-    contextVersion: 1, productiveStep: 2, checkpointEventId: 4, checkedTree: root,
-  }), result(6, 2), settled(7, 6, 2));
-  const phase = { kind: 'CAPTURE', productiveStep: step, agentResultEventId: step === 1 ? 2 : 6, settlementEventId: step === 1 ? 3 : 7 };
-  if (recheck) { events.push(cp(step === 1 ? 4 : 8, phase.agentResultEventId, phase.settlementEventId, step, true));
-    Object.assign(phase, { kind: 'RECHECK', checkpointEventId: step === 1 ? 4 : 8, expectedTree: root }); }
+  const events = [row(1, 'run.implementing')]; let id = 2, last = { r: 0, s: 0 };
+  for (let k = 1; k <= step; k++) {
+    const r = id++, s = id++; events.push(result(r, k), settled(s, r, k)); last = { r, s };
+    if (k < step) { const c = id++, rep = id++;
+      events.push(cp(c, r, s, k, false), row(rep, 'run.productive_repair_admitted', { contextVersion: 1, productiveStep: k + 1, checkpointEventId: c, checkedTree: root })); }
+  }
+  const phase = { kind: 'CAPTURE', productiveStep: step, agentResultEventId: last.r, settlementEventId: last.s };
+  if (recheck) { const c = id++; events.push(cp(c, last.r, last.s, step, true));
+    Object.assign(phase, { kind: 'RECHECK', checkpointEventId: c, expectedTree: root }); }
   return { events, phase };
 }
 const select = f => selectCheckpointPhase(f.events, f.phase, [command], identity);
-for (const step of [1, 2]) for (const recheck of [false, true]) test(`phase data: exact step${step} ${recheck ? 'recheck' : 'capture'} joins actual synthetic rows`, () => {
+for (const step of [1, 2, 3, 4, 5, 6]) for (const recheck of [false, true]) test(`phase data: exact step${step} ${recheck ? 'recheck' : 'capture'} joins actual synthetic rows`, () => {
   const f = fixture(step, recheck); assert.equal(select(f).at(-1).id, f.events.at(-1).id);
 });
 for (const variant of ['missing settlement', 'duplicate settlement', 'pre-result settlement', 'foreign source', 'wrong step', 'stale frame',
@@ -127,4 +129,14 @@ test('static issuer: settlement is after unchanged process guard and before capt
   assert(guard > 0 && issuer > guard && capture > issuer);
   assert.equal((jobsText.match(/await this\.#implementationCheckpoint\(/g) ?? []).length, 3);
   assert.equal((jobsText.match(/return snapshotCandidateTree\(/g) ?? []).length, 1);
+});
+
+test('phase data: a seventh productive step (sixth repair) is refused', () => {
+  const f = fixture(6, false); f.phase.productiveStep = 7;
+  assert.throws(() => select(f), { code: 'local_checkpoint_hold', status: 503 });
+});
+test('phase data: a late repair must name the step after the failed checkpoint it follows', () => {
+  const f = fixture(4, false);
+  f.events.filter(e => e.type === 'run.productive_repair_admitted')[2].payload.productiveStep = 2;
+  assert.throws(() => select(f), { code: 'local_checkpoint_hold', status: 503 });
 });

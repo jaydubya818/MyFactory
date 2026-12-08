@@ -4,9 +4,10 @@ import { digest } from '../../../packages/hosted-routing/src/result.ts';
 import { ActionError } from './actions.ts';
 import { checkpointIdentity, selectCheckpointPhase } from './local-v4-checkpoint-policy.ts';
 import { selectFinalizationPhase, type FinalizationPhase } from './local-v4-finalization-policy.ts';
+import { isProductiveStep, type ProductiveStep } from './local-v4-steps.ts';
 
 export type VerificationInputPhase = Readonly<{kind:'ENTRY'} | {kind:'REPRODUCTION'; reproductionStartedEventId:number} |
-  {kind:'IMPLEMENTATION'; productiveStep:1|2; agentResultEventId:number; settlementEventId:number} |
+  {kind:'IMPLEMENTATION'; productiveStep:ProductiveStep; agentResultEventId:number; settlementEventId:number} |
   {kind:'FINAL'; candidateEventId:number}>;
 export type VerificationInputBasis = Readonly<{run:Run;work:WorkOrder;execution:LocalExecutionSnapshotV4;
   phase:VerificationInputPhase;selectedTree:string|null;selectedCommit:string|null;binding:string}>;
@@ -32,7 +33,7 @@ export function verificationInputFence(fence:unknown):void{
 }
 const id=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0;
 const fields=(value:object,names:string[])=>JSON.stringify(Object.keys(value).sort())===JSON.stringify(names.sort());
-export function verificationCheckpointKey(run:Run,execution:LocalExecutionSnapshotV4,phase:{productiveStep:1|2;agentResultEventId:number;settlementEventId:number}){
+export function verificationCheckpointKey(run:Run,execution:LocalExecutionSnapshotV4,phase:{productiveStep:ProductiveStep;agentResultEventId:number;settlementEventId:number}){
   return digest({identity:checkpointIdentity(run,execution),runId:run.id,workOrderId:run.workOrderId,
     productiveStep:phase.productiveStep,agentResultEventId:phase.agentResultEventId,settlementEventId:phase.settlementEventId});
 }
@@ -69,7 +70,7 @@ export function selectVerificationInputPhase(events:FactoryEvent[],phase:Verific
     candidates[0].id<=settled[0].id||events.some(event=>event.id>settled[0].id&&event!==candidates[0])||
     candidates[0].payload.candidateCommit!==run.candidateCommit)verificationInputHold();
   const p=settled[0].payload;
-  const final:FinalizationPhase={kind:'FINALIZE',productiveStep:p.productiveStep as 1|2,checkpointEventId:p.checkpointEventId as number,
+  const final:FinalizationPhase={kind:'FINALIZE',productiveStep:p.productiveStep as ProductiveStep,checkpointEventId:p.checkpointEventId as number,
     productiveClosedEventId:p.productiveClosedEventId as number,completionStartedEventId:p.completionStartedEventId as number,
     completionResultEventId:p.completionResultEventId as number,settlementEventId:settled[0].id,expectedTree:p.expectedTree as string};
   if(candidates[0].payload.candidateTree!==final.expectedTree)verificationInputHold();

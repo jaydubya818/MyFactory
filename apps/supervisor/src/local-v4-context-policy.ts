@@ -2,16 +2,17 @@ import { posix } from 'node:path';
 import type { FactoryEvent, Run, WorkOrder } from '../../../packages/contracts/src/index.ts';
 import type { LocalExecutionSnapshotV4 } from '../../../packages/hosted-routing/src/result.ts';
 import { ActionError } from './actions.ts';
+import { isProductiveStep, type ProductiveStep } from './local-v4-steps.ts';
 
 export type ContextPhase = { kind: 'INITIAL' } | {
-  kind: 'REPAIR'; checkpointEventId: number; productiveStep: 1; tree: string;
+  kind: 'REPAIR'; checkpointEventId: number; productiveStep: ProductiveStep; tree: string;
 } | {
-  kind: 'COMPLETION'; checkpointEventId: number; productiveStep: 1 | 2; tree: string;
+  kind: 'COMPLETION'; checkpointEventId: number; productiveStep: ProductiveStep; tree: string;
   productiveClosedEventId: number; completionStartedEventId: number;
 } | { kind: 'PROGRESS' };
 export type ContextBasis = Readonly<{
   run: Run; work: WorkOrder; execution: LocalExecutionSnapshotV4; phase: ContextPhase;
-  tree: string; checkpointEventId: number | null; productiveStep: 1 | 2 | null; binding: string;
+  tree: string; checkpointEventId: number | null; productiveStep: ProductiveStep | null; binding: string;
 }>;
 const message = 'Local source context is unavailable; investigation is required';
 class ContextError extends ActionError {
@@ -77,13 +78,20 @@ export function selectContextPhase(events: FactoryEvent[], phase: ContextPhase, 
           !['passed', 'failed'].includes(String((value as Record<string, unknown>).status))) ||
         (passed ? p.checks.some(value => value.status !== 'passed') : !p.checks.some(value => value.status === 'failed'))) hold();
   };
+  /** Failed checkpoint i+1 must be followed by exactly one repair admission (step i+2) before checkpoint i+2. */
+  const repairChain = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      const cp = checkpoints[i], repair = repairs[i]; checkpoint(cp, i + 1, false);
+      if (!repair || repair.id <= cp.id || (i + 1 < checkpoints.length && repair.id >= checkpoints[i + 1].id) ||
+          repair.payload.contextVersion !== 1 || repair.payload.productiveStep !== i + 2 ||
+          repair.payload.checkpointEventId !== cp.id || repair.payload.checkedTree !== cp.payload.tree) hold();
+    }
+  };
   if (phase.kind === 'PROGRESS') {
     if (closed.length || started.length) hold();
     if (checkpoints.length || repairs.length) {
-      if (checkpoints.length !== 1 || repairs.length !== 1) hold();
-      const cp = checkpoints[0], repair = repairs[0]; checkpoint(cp, 1, false);
-      if (repair.id <= cp.id || repair.payload.contextVersion !== 1 || repair.payload.productiveStep !== 2 ||
-          repair.payload.checkpointEventId !== cp.id || repair.payload.checkedTree !== cp.payload.tree) hold();
+      if (checkpoints.length !== repairs.length || !isProductiveStep(repairs.length + 1)) hold();
+      repairChain(checkpoints.length);
     }
     return { tree: null, checkpointEventId: null, productiveStep: null, relevant };
   }
@@ -92,18 +100,16 @@ export function selectContextPhase(events: FactoryEvent[], phase: ContextPhase, 
   if (!current || current.payload.tree !== phase.tree || current.payload.productiveStep !== phase.productiveStep ||
       current.id <= rows('run.implementing')[0].id) hold();
   if (phase.kind === 'REPAIR') {
-    if (phase.productiveStep !== 1 || checkpoints.length !== 1 || repairs.length || closed.length || started.length) hold();
-    checkpoint(current, 1, false);
+    if (!isProductiveStep(phase.productiveStep) || checkpoints.length !== phase.productiveStep || checkpoints.at(-1)?.id !== current.id ||
+        repairs.length !== phase.productiveStep - 1 || closed.length || started.length) hold();
+    repairChain(phase.productiveStep - 1);
+    checkpoint(current, phase.productiveStep, false);
   } else {
-    if (![1, 2].includes(phase.productiveStep) || checkpoints.length !== phase.productiveStep || checkpoints.at(-1)?.id !== current.id ||
+    if (!isProductiveStep(phase.productiveStep) || checkpoints.length !== phase.productiveStep || checkpoints.at(-1)?.id !== current.id ||
         closed.length !== 1 || started.length !== 1 || !rowId(phase.productiveClosedEventId) || !rowId(phase.completionStartedEventId)) hold();
     checkpoint(current, phase.productiveStep, true);
-    if (phase.productiveStep === 1 ? repairs.length !== 0 : repairs.length !== 1) hold();
-    if (phase.productiveStep === 2) {
-      const prior = checkpoints[0], repair = repairs[0]; checkpoint(prior, 1, false);
-      if (!(prior.id < repair.id && repair.id < current.id) || repair.payload.contextVersion !== 1 ||
-          repair.payload.productiveStep !== 2 || repair.payload.checkpointEventId !== prior.id || repair.payload.checkedTree !== prior.payload.tree) hold();
-    }
+    if (repairs.length !== phase.productiveStep - 1) hold();
+    repairChain(phase.productiveStep - 1);
     const c = closed[0], s = started[0];
     if (c.id !== phase.productiveClosedEventId || s.id !== phase.completionStartedEventId || !(current.id < c.id && c.id < s.id) ||
         c.payload.contextVersion !== 1 || c.payload.checkpointEventId !== current.id || c.payload.productiveStep !== phase.productiveStep || c.payload.tree !== phase.tree ||
@@ -159,7 +165,7 @@ export function sourceContext(basis: ContextBasis, files: Readonly<Record<string
   }
   const checkpoint = basis.checkpointEventId;
   if (checkpoint === null ? basis.productiveStep !== null || basis.tree !== basis.execution.inputTree :
-      !rowId(checkpoint) || ![1, 2].includes(basis.productiveStep!)) contextFormatRefused();
+      !rowId(checkpoint) || !isProductiveStep(basis.productiveStep)) contextFormatRefused();
   const value = JSON.stringify({ schema: 'LOCAL_V4_SOURCE_CONTEXT_V1', base: basis.execution.inputCommit, tree: basis.tree,
     basis: { kind: checkpoint === null ? 'ADMITTED_INPUT' : 'HOST_IMPLEMENTATION_CHECKPOINT',
       checkpointEventId: checkpoint === null ? null : String(checkpoint), productiveStep: basis.productiveStep }, inventory, files: selected });

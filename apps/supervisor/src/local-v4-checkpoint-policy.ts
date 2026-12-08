@@ -4,11 +4,12 @@ import type { FactoryEvent, Run, WorkOrder } from '../../../packages/contracts/s
 import type { LocalExecutionSnapshotV4 } from '../../../packages/hosted-routing/src/result.ts';
 import { ActionError } from './actions.ts';
 import { validateLocalV4RootTextTree } from './local-v4-text-tree.ts';
+import { isProductiveStep, type ProductiveStep } from './local-v4-steps.ts';
 
 export type CheckpointPhase = {
-  kind: 'CAPTURE'; productiveStep: 1 | 2; agentResultEventId: number; settlementEventId: number;
+  kind: 'CAPTURE'; productiveStep: ProductiveStep; agentResultEventId: number; settlementEventId: number;
 } | {
-  kind: 'RECHECK'; productiveStep: 1 | 2; agentResultEventId: number; settlementEventId: number;
+  kind: 'RECHECK'; productiveStep: ProductiveStep; agentResultEventId: number; settlementEventId: number;
   checkpointEventId: number; expectedTree: string;
 };
 export type CheckpointBasis = Readonly<{
@@ -45,7 +46,7 @@ export function selectCheckpointPhase(events: FactoryEvent[], phase: CheckpointP
   const fields = ['kind', 'productiveStep', 'agentResultEventId', 'settlementEventId',
     ...(phase.kind === 'RECHECK' ? ['checkpointEventId', 'expectedTree'] : [])].sort();
   if (!['CAPTURE', 'RECHECK'].includes(phase.kind) || !same(Object.keys(phase).sort(), fields) ||
-      ![1, 2].includes(phase.productiveStep) || !rowId(phase.agentResultEventId) || !rowId(phase.settlementEventId)) hold();
+      !isProductiveStep(phase.productiveStep) || !rowId(phase.agentResultEventId) || !rowId(phase.settlementEventId)) hold();
   if (!events.length || events.some((event, index) => !rowId(event.id) || index > 0 && event.id <= events[index - 1].id)) hold();
   const rows = (type: string) => events.filter(event => event.type === type);
   const implementing = rows('run.implementing'), results = rows('run.agent_result'), settlements = rows('run.implementation_settled');
@@ -80,7 +81,7 @@ export function selectCheckpointPhase(events: FactoryEvent[], phase: CheckpointP
     if (step < phase.productiveStep) {
       const repair = repairs[step - 1];
       if (!cp || !(cp.id < repair.id && repair.id < results[step].id) || repair.payload.contextVersion !== 1 ||
-          repair.payload.productiveStep !== 2 || repair.payload.checkpointEventId !== cp.id || repair.payload.checkedTree !== cp.payload.tree) hold();
+          repair.payload.productiveStep !== step + 1 || repair.payload.checkpointEventId !== cp.id || repair.payload.checkedTree !== cp.payload.tree) hold();
     }
   }
   if (results.at(-1)?.id !== phase.agentResultEventId || settlements.at(-1)?.id !== phase.settlementEventId) hold();

@@ -14,9 +14,9 @@ const tree='1'.repeat(40),other='2'.repeat(40),command='synthetic-check';
 const event=(id,type,payload={})=>({id,type,payload,runId:'public-pure-run',workOrderId:'public-pure-work',createdAt:'2026-10-28T00:00:00Z'});
 const checkpoint=(id,step,passed,root=tree)=>event(id,'run.implementation_checkpoint',{contextVersion:1,productiveStep:step,tree:root,exportStatus:'ready',passed,checks:[{command,status:passed?'passed':'failed'}]});
 function phaseFixture(repair=false){
- const events=[event(1,'run.implementing')];let id=2;
- if(repair){events.push(checkpoint(id++,1,false,other));events.push(event(id++,'run.productive_repair_admitted',{contextVersion:1,productiveStep:2,checkpointEventId:2,checkedTree:other}))}
- const step=repair?2:1,cp=checkpoint(id++,step,true);events.push(cp);
+ const step=typeof repair==='number'?repair:repair?2:1,events=[event(1,'run.implementing')];let id=2;
+ for(let k=1;k<step;k++){const cpId=id++;events.push(checkpoint(cpId,k,false,other));events.push(event(id++,'run.productive_repair_admitted',{contextVersion:1,productiveStep:k+1,checkpointEventId:cpId,checkedTree:other}))}
+ const cp=checkpoint(id++,step,true);events.push(cp);
  const closed=event(id++,'run.productive_closed',{contextVersion:1,checkpointEventId:cp.id,productiveStep:step,tree});events.push(closed);
  const started=event(id++,'run.completion_started',{contextVersion:1,checkpointEventId:cp.id,productiveClosedEventId:closed.id,productiveStep:step,phase:'completion'});events.push(started);
  return {events,phase:{kind:'COMPLETION',checkpointEventId:cp.id,productiveClosedEventId:closed.id,completionStartedEventId:started.id,productiveStep:step,tree}};
@@ -165,4 +165,23 @@ for(const site of ['jobs','local'])test('bound seam: '+site+' refuses unavailabl
 });
 for(const site of ['dispatch-first','dispatch-repair'])for(const version of [null,1,2,3])for(const providerMissing of [false,true])test('bound seam: '+site+' refuses '+String(version)+' snapshot with '+(providerMissing?'absent':'present')+' provider before either effect',async()=>{
  const f=seamCase(site,version,{bound:true,providerMissing});await assert.rejects(f.call(),{code:'local_context_hold',status:503});assert.deepEqual(f.count,{legacy:0,active:0,context:0,progress:0,provider:0,basis:0});
+});
+
+for(const step of [3,4,5,6])test('context phase data: exact step '+step+' completion joins every earlier failed checkpoint and admitted repair',()=>{
+ const f=phaseFixture(step),result=selectContextPhase(f.events,f.phase,[command]);assert.equal(result.productiveStep,step);assert.equal(result.checkpointEventId,f.phase.checkpointEventId);
+});
+test('context phase data: a seventh step and a repair that skips its predecessor are refused',()=>{
+ const f=phaseFixture(6);f.phase.productiveStep=7;assert.throws(()=>selectContextPhase(f.events,f.phase,[command]),{code:'local_context_hold'});
+ const g=phaseFixture(4);g.events.filter(e=>e.type==='run.productive_repair_admitted')[1].payload.productiveStep=4;
+ assert.throws(()=>selectContextPhase(g.events,g.phase,[command]),{code:'local_context_hold'});
+ const h=phaseFixture(4);h.events.filter(e=>e.type==='run.productive_repair_admitted')[2].payload.checkedTree=tree;
+ assert.throws(()=>selectContextPhase(h.events,h.phase,[command]),{code:'local_context_hold'});
+});
+test('context phase data: repair context for a later failed checkpoint and live progress across several admitted repairs',()=>{
+ const events=[event(1,'run.implementing'),checkpoint(2,1,false,other),event(3,'run.productive_repair_admitted',{contextVersion:1,productiveStep:2,checkpointEventId:2,checkedTree:other}),checkpoint(4,2,false,other)];
+ selectContextPhase(events,{kind:'REPAIR',checkpointEventId:4,productiveStep:2,tree:other},[command]);
+ events.push(event(5,'run.productive_repair_admitted',{contextVersion:1,productiveStep:3,checkpointEventId:4,checkedTree:other}));
+ selectContextPhase(events,{kind:'PROGRESS'},[command]);
+ assert.throws(()=>selectContextPhase(events.slice(0,4),{kind:'PROGRESS'},[command]),{code:'local_context_hold'});
+ assert.throws(()=>selectContextPhase(events,{kind:'REPAIR',checkpointEventId:4,productiveStep:2,tree:other},[command]),{code:'local_context_hold'});
 });

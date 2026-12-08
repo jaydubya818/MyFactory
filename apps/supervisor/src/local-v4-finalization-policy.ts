@@ -4,9 +4,10 @@ import type { LocalExecutionSnapshotV4 } from '../../../packages/hosted-routing/
 import { ActionError } from './actions.ts';
 import { checkpointIdentity, selectCheckpointPhase } from './local-v4-checkpoint-policy.ts';
 import { selectContextPhase } from './local-v4-context-policy.ts';
+import { isProductiveStep, type ProductiveStep } from './local-v4-steps.ts';
 
 export type FinalizationPhase = Readonly<{
-  kind: 'FINALIZE'; productiveStep: 1 | 2; checkpointEventId: number;
+  kind: 'FINALIZE'; productiveStep: ProductiveStep; checkpointEventId: number;
   productiveClosedEventId: number; completionStartedEventId: number;
   completionResultEventId: number; settlementEventId: number; expectedTree: string;
 }>;
@@ -41,7 +42,7 @@ const fields = ['kind', 'productiveStep', 'checkpointEventId', 'productiveClosed
 export function selectFinalizationPhase(events: FactoryEvent[], phase: FinalizationPhase, run: Run, execution: LocalExecutionSnapshotV4) {
   const hold = finalizationUncertain;
   if (!phase || typeof phase !== 'object' || Array.isArray(phase) || phase.kind !== 'FINALIZE' ||
-      JSON.stringify(Object.keys(phase).sort()) !== JSON.stringify(fields) || ![1, 2].includes(phase.productiveStep) ||
+      JSON.stringify(Object.keys(phase).sort()) !== JSON.stringify(fields) || !isProductiveStep(phase.productiveStep) ||
       !gitId(phase.expectedTree) || fields.filter(key => key.endsWith('EventId')).some(key => !id(phase[key as keyof FinalizationPhase]))) hold();
   if (!events.length || events.some((event, index) => !id(event.id) || index > 0 && event.id <= events[index - 1].id ||
       event.runId !== run.id || event.workOrderId !== run.workOrderId)) hold();

@@ -202,7 +202,7 @@ test("a first-pass candidate that passes never triggers feedback or a second pai
 });
 
 test("budget exhaustion stops the loop; the ledger refusal is terminal and nothing is resent", async t => {
-  const r = await run(t, { edits: ["bad"], verify: browserFails, admit: n => n <= 2 });
+  const r = await run(t, { edits: ["bad-1", "bad-2", "bad-3"], verify: browserFails, admit: n => n <= 2 });
   assert.equal(r.run.state, "failed");
   assert.equal(r.calls.productive.length, 3, "two admitted resumes after the first response");
   assert.equal(r.calls.admit, 3);
@@ -301,7 +301,7 @@ test("re-entry with an unsettled paid resume is refused and nothing is sent", as
 });
 
 test("a loop that already stopped cannot be restarted into more spend", async t => {
-  const first = await run(t, { edits: ["bad"], verify: browserFails, admit: n => n <= 1 });
+  const first = await run(t, { edits: ["bad-1", "bad-2"], verify: browserFails, admit: n => n <= 1 });
   assert.equal(first.type("feedback.stopped").at(-1).payload.reason, "BUDGET_EXHAUSTED");
   const second = await run(t, { edits: ["good"], verify: browserFails, reuse: first.world });
   assert.equal(second.calls.productive.length, 0);
@@ -396,4 +396,34 @@ test("re-entry after a process started but before its result never starts a fres
   const stop = second.type("feedback.stopped").at(-1);
   assert.equal(stop.payload.reason, "UNSETTLED_PRIOR_RESUME");
   assert.equal(stop.payload.unmatchedProcesses, 1);
+});
+
+test("a session that returns to a candidate already known to fail is stopped instead of paid again", async t => {
+  const r = await run(t, { edits: ["bad-1", "bad-2", "bad-1", "good"], verify: browserFails });
+  assert.equal(r.run.state, "failed");
+  assert.equal(r.type("feedback.stopped").at(-1).payload.reason, "REPEATED_CANDIDATE");
+  assert.equal(r.calls.productive.length, 3, "no resume is sent for a candidate that already failed");
+  assert.equal(r.calls.completion, 0);
+});
+
+test("a repeated failing check tells the next round to change strategy; a regression says to undo the last idea", async t => {
+  const r = await run(t, { edits: ["bad-1", "bad-2", "good"], verify: browserFails });
+  assert.equal(r.run.state, "ready_for_review", String(r.run.failure));
+  assert.doesNotMatch(r.calls.productive[1].prompt, /HOST_NOTE/, "round 1 has no history to compare");
+  assert.match(r.calls.productive[2].prompt, /PRIOR_ROUNDS/);
+  assert.match(r.calls.productive[2].prompt, /HOST_NOTE: \d+ of \d+ failing check\(s\) also failed in an earlier round/);
+});
+
+test("up to five corrective rounds are available when each one changes the candidate", async t => {
+  const r = await run(t, { edits: ["bad-1", "bad-2", "bad-3", "bad-4", "bad-5", "good"], verify: browserFails });
+  assert.equal(r.run.state, "ready_for_review", String(r.run.failure));
+  assert.equal(r.calls.productive.length, 6);
+  assert.equal(r.type("feedback.resume_requested").length, 5);
+});
+
+test("the sixth corrective round is never admitted", async t => {
+  const r = await run(t, { edits: ["bad-1", "bad-2", "bad-3", "bad-4", "bad-5", "bad-6", "good"], verify: browserFails });
+  assert.equal(r.run.state, "failed");
+  assert.equal(r.type("feedback.stopped").at(-1).payload.reason, "ROUNDS_EXHAUSTED");
+  assert.equal(r.calls.productive.length, 6);
 });
