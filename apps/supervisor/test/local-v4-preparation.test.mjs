@@ -31,3 +31,14 @@ test('portable preparation: fixed capture marker refuses unknown workspace befor
 for (const key of ['resolveCommit', 'createTaskWorktree', 'removeTaskWorktree']) for (const value of [undefined, () => {}]) test(`portable preparation: V4 ${key} override presence refuses before storage`, () => {
   assert.throws(() => createLocalV4Supervisor({ dataDir: '/synthetic/no-filesystem-access', resultSigning: {}, jobDependencies: { [key]: value } }), /preparation overrides are not permitted/);
 });
+
+// Regression: the per-workspace verification-key cap must follow the productive-step bound (1 + REPAIR_MAX_ROUNDS), not a literal 4.
+// With five corrective rounds the fifth verification preparation was refused as "Local verification input is unavailable" (journey 7a196cbb, 2026-12-09).
+test('verification key cap equals the productive-step bound', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { LOCAL_V4_MAX_PRODUCTIVE_STEPS } = await import('../src/local-v4-steps.ts');
+  const source = readFileSync(new URL('../src/local-v4-preparation.ts', import.meta.url), 'utf8');
+  assert.equal(LOCAL_V4_MAX_PRODUCTIVE_STEPS, 6);
+  assert.match(source, /keys\.size>=LOCAL_V4_MAX_PRODUCTIVE_STEPS/);
+  assert.doesNotMatch(source, /keys\.size>=\d/);
+});

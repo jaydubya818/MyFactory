@@ -1,4 +1,5 @@
 import { createLocalV4SourceArtifacts } from './local-v4-source-artifact.ts';
+import { LOCAL_V4_MAX_PRODUCTIVE_STEPS } from './local-v4-steps.ts';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -501,7 +502,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
     async verificationPrepare(basis,deadline,assertCurrent){
       const w=verificationOwner(basis),selected=verificationSelection(basis,w);
       const keys=verificationKeys.get(w)??new Map<string,'preparing'|'open'|'consumed'|'uncertain'>();
-      if(keys.size>=4||keys.has(selected.key)||[...keys.values()].some(value=>value==='preparing'||value==='open')||
+      if(keys.size>=LOCAL_V4_MAX_PRODUCTIVE_STEPS||keys.has(selected.key)||[...keys.values()].some(value=>value==='preparing'||value==='open')||
         busy.has(w.repository.path))verificationInputHold();
       verificationKeys.set(w,keys);keys.set(selected.key,'preparing');busy.add(w.repository.path);
       const current=()=>{
