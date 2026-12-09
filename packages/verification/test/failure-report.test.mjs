@@ -263,3 +263,62 @@ test("test scripts with unusual names still must prove their output", async t =>
   const build = await buildFailureReport({ identity, checks: logs(t, [["npm run build", "passed", 0, "built\n"]]) });
   assert.equal(build.outcome, "PASSED");
 });
+
+const browserFailure = (n, project, locator) => `  ${n}) [${project}] › test/baseline.spec.ts:3:1 › wind converter renders and validates input ────────────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: ${locator}
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - waiting for ${locator}
+
+    >  9 |   await expect(page.${locator}).toBeVisible();
+        at /work/test/baseline.spec.ts:9:61
+
+    Error Context: test-results/baseline-wind-${project}/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/baseline-wind-${project}/trace.zip
+`;
+const pageContext = (project, lines) => `\n[page-context test-results/baseline-wind-${project}/error-context.md]\n# Page snapshot\n\n\`\`\`yaml\n${lines.join("\n")}\n\`\`\`\n\n# Test source\n\n[/page-context]\n`;
+const windPage = ["- main [ref=e2]:", "  - heading \"Wind speed\" [level=1] [ref=e3]", "  - spinbutton \"Speed\" [ref=e5]: \"8.5\"", "  - button \"Swap\" [ref=e6] [cursor=pointer]", "  - generic [ref=e7]: 16.5 kt"];
+const windLog = pages => `Running 2 tests using 1 worker\n\n${browserFailure(1, "desktop", "getByText('16.53 kt', { exact: true })")}\n${browserFailure(2, "mobile", "getByText('16.53 kt', { exact: true })")}\n  2 failed\n${pages}`;
+
+test("a failed browser check carries the rendered page snapshot once, bounded and without runner noise", async t => {
+  const checks = logs(t, [["npm run build && npx playwright test", "failed", 1, windLog(pageContext("desktop", windPage) + pageContext("mobile", windPage))]]);
+  const report = await buildFailureReport({ identity, checks });
+  assert.equal(report.failures.length, 2);
+  assert.equal(report.failures[0].page, "- main:\n  - heading \"Wind speed\" [level=1]\n  - spinbutton \"Speed\": \"8.5\"\n  - button \"Swap\"\n  - generic: 16.5 kt");
+  assert.equal("page" in report.failures[1], false, "the identical mobile snapshot is not repeated");
+  assert(report.failures.every(f => f.detail.some(line => line.startsWith("Locator: getByText("))));
+  const text = JSON.stringify(report);
+  assert(!/page-context|Page snapshot|Test source|\[ref=|trace\.zip/.test(text));
+  assert(Buffer.byteLength(text) <= MAX_REPORT_BYTES);
+  // Without the markers the report is exactly what it was before: no page field at all.
+  const plain = await buildFailureReport({ identity, checks: logs(t, [["npm run build && npx playwright test", "failed", 1, windLog("")]]) });
+  assert(plain.failures.every(f => !("page" in f)));
+  assert.deepEqual(plain.failures, report.failures.map(({ page, ...rest }) => rest));
+});
+
+test("page snapshots are bounded: long ones are clipped, extra ones dropped, and the report limit still holds", async t => {
+  const long = Array.from({ length: 400 }, (_, i) => `  - generic [ref=e${i}]: row ${i} ${"x".repeat(40)}`);
+  const projects = ["a", "b", "c", "d", "e", "f"];
+  const body = projects.map((p, i) => browserFailure(i + 1, p, "getByText('16.53 kt', { exact: true })")).join("\n");
+  const pages = projects.map((p, i) => pageContext(p, [`- main: page ${i}`, ...long])).join("");
+  const report = await buildFailureReport({ identity, checks: logs(t, [["npx playwright test", "failed", 1, `Running 6 tests using 1 worker\n\n${body}\n  6 failed\n${pages}`]]) });
+  assert.equal(report.failures.length, 6);
+  assert.equal(report.truncated, true);
+  assert(report.failures.filter(f => f.page).length <= 2);
+  assert(report.failures.every(f => !f.page || f.page.length <= 1500));
+  assert(Buffer.byteLength(JSON.stringify(report)) <= MAX_REPORT_BYTES);
+});
+
+test("a page snapshot that names a restricted path withholds the whole check", async t => {
+  const report = await buildFailureReport({ identity, checks: logs(t, [["npx playwright test", "failed", 1, windLog(pageContext("desktop", ["- link \"holdout/answers.spec.ts\""]))]]) });
+  assert.deepEqual(report.failures.map(f => f.message), ["A restricted check failed; details are withheld."]);
+  assert(!JSON.stringify(report).includes("holdout"));
+});

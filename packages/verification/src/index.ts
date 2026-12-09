@@ -87,6 +87,11 @@ interface TreeEntry {
  * /node_modules is read-only, so give the disposable copy a writable node_modules directory whose entries link to
  * the image's installed packages. Nothing is installed and no network is used. */
 const BROWSER_NODE_MODULES_PRELUDE = 'if [ -d /node_modules ] && [ ! -e /work/node_modules ]; then mkdir /work/node_modules && for e in /node_modules/* /node_modules/.[!.]*; do [ -e "$e" ] && ln -s "$e" "/work/node_modules/${e##*/}"; done; fi';
+/** After a failed browser check, print the page snapshot Playwright wrote for each failed test (the yaml block of error-context.md, otherwise lost with the
+ * disposable container) between host markers, bounded, and keep the command's exit status. Output only: no new authority, network or write. */
+export const BROWSER_PAGE_CONTEXT_EPILOGUE = `; rc=$?; if [ "$rc" -ne 0 ]; then n=0; for f in test-results/*/error-context.md; do [ -f "$f" ] || continue; ` +
+  `n=$((n+1)); [ "$n" -gt 6 ] && break; printf '\\n[page-context %s]\\n' "$f"; sed -n '/^\`\`\`yaml/,/^\`\`\`$/p' "$f" | head -c 4000; ` +
+  `printf '\\n[/page-context]\\n'; done; fi; exit "$rc"`;
 export const BROWSER_PROFILE_LIMITS: VerificationLimits = {
   timeoutMs: 300_000, cpus: 2, memoryMb: 2_048, pids: 256, maxLogBytes: 4_000_000,
 };
@@ -547,7 +552,7 @@ async function verifySource(input: VerificationInput, treeOnly: boolean, lease?:
         ...(browser ? ["--tmpfs", "/work:rw,nosuid,nodev,size=512m,uid=65534,gid=65534,mode=0755"] : []),
         `--workdir=${browser ? "/work" : "/src"}`, "--env=HOME=/tmp", "--entrypoint=/bin/sh",
         // Browser tests need writable output directories: run an isolated copy of the exact export, never the mount.
-        image, "-lc", browser ? `cp -R /src/. /work/ && ${BROWSER_NODE_MODULES_PRELUDE} && ${command}` : command,
+        image, "-lc", browser ? `cp -R /src/. /work/ && ${BROWSER_NODE_MODULES_PRELUDE} && ${command}${BROWSER_PAGE_CONTEXT_EPILOGUE}` : command,
       ];
       const outcome = await runDocker(args, name, limits, input.signal);
       const finishedAt = new Date().toISOString();

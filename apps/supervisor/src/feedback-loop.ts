@@ -106,6 +106,9 @@ export function roundHistory(events: FactoryEvent[], runId: string): RoundSummar
   }).sort((a, b) => a.step - b.step);
 }
 
+/** Canonical form that ignores presentation only: whitespace, thousands separators and trailing decimal zeros. */
+const unformatted = (value: string): string => value.replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/(\d\.\d*?)0+(?!\d)/g, "$1").replace(/(\d)\.(?!\d)/g, "$1").replace(/\s+/g, "");
+
 /** Pure steering text derived from the history: repeated failures demand a different strategy, regressions demand a rollback of the last idea. */
 export function steeringNotes(report: StructuredFailureReport, history: RoundSummary[]): string[] {
   const current = [...new Set(report.failures.map(failure => String(failure.title ?? failure.location ?? failure.kind).slice(0, 120)))];
@@ -123,9 +126,23 @@ export function steeringNotes(report: StructuredFailureReport, history: RoundSum
     notes.push(`The failing-check count rose from ${best.failing.length} (round ${best.step}) to ${current.length}: your last change made things worse. ` +
       "Undo the idea that broke the previously passing checks and keep what worked.");
   }
+  // Identical snapshots are carried once, so one carried page means the rendered text was shown for this report.
+  const pageShown = report.failures.some(failure => failure.page);
+  if (pageShown) {
+    notes.push("A failure's `page` field is the accessibility snapshot of the page at the moment that check failed: the text and controls your app actually rendered " +
+      "(when several checks failed on the same page it is carried once). Compare it with the locator and the expected text before editing, and change the side that is actually wrong.");
+  }
+  const formatting = report.failures.filter(failure => failure.expected !== null && failure.received !== null && failure.expected !== failure.received
+    && unformatted(failure.expected) === unformatted(failure.received)).slice(0, 2);
+  if (formatting.length) {
+    notes.push(`${formatting.map(failure => `Expected ${failure.expected} but the page rendered ${failure.received}`).join("; ")}: the value is right and only its presentation differs ` +
+      "(thousands separator, decimal places or trailing zeros, or spacing). Do not touch the calculation. Find the one formatting call that produces this text and make it render exactly the expected string " +
+      "(for example toLocaleString(\"en-US\", { minimumFractionDigits, maximumFractionDigits }) for separators and fixed decimals, or toFixed for decimals only); " +
+      "change the expectation instead only if the stated requirement asks for the rendered form. Then check every other assertion on the same formatter still holds.");
+  }
   const unseenText = report.failures.some(failure => failure.kind === "BROWSER_TEST_FAILED" && failure.received === null
     && failure.detail.some(line => /^Locator: getByText\(/.test(line)));
-  if (earlier.length && unseenText) {
+  if (earlier.length && unseenText && !pageShown) {
     notes.push("A getByText locator matched no element, and the rendered page text is not shown to you (nor can you run the page). " +
       "Do not keep editing one side by guesswork. Read the component that produces that text and write out the exact string it renders for the input the test uses " +
       "(number formatting and rounding, unit label, spacing, separators). If the value and its unit are separate elements or text nodes, an exact getByText on the combined string cannot match: " +

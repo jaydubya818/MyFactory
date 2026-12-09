@@ -28,6 +28,8 @@ export interface FailureItem {
   expected: string | null;
   received: string | null;
   detail: string[];
+  /** Playwright's accessibility snapshot of the page when a browser check failed: what was actually rendered. Untrusted candidate output. */
+  page?: string;
 }
 
 export interface CheckOutcome {
@@ -140,6 +142,22 @@ async function readLog(path: string): Promise<string> {
   } finally { await file.close(); }
 }
 
+export const MAX_PAGE_SNAPSHOT_CHARS = 1500;
+const MAX_PAGE_SNAPSHOTS = 2;
+const PAGE_CONTEXT = /^\[page-context ([^\]\n]{1,300})\]\n([\s\S]*?)^\[\/page-context\]$\n?/gm;
+/** The browser verification profile appends each failed test's page snapshot between host markers (see BROWSER_PAGE_CONTEXT_EPILOGUE).
+ * They are split from the test output before any parser reads it, keyed by the path Playwright printed as `Error Context:`. */
+function splitPageContexts(text: string): { output: string; pages: Map<string, string> } {
+  const pages = new Map<string, string>();
+  const output = text.replace(PAGE_CONTEXT, (_all, path: string, body: string) => {
+    const snapshot = body.split(/\r?\n/).filter(line => !/^# (?:Page snapshot|Test source)\s*$|^\s*```/.test(line))
+      .map(line => line.replace(/ \[(?:ref=e\d+|cursor=pointer)\]/g, "").replace(/\s+$/, "")).filter(Boolean).join("\n");
+    if (snapshot && !pages.has(path.trim())) pages.set(path.trim(), snapshot);
+    return "";
+  });
+  return { output, pages };
+}
+
 const PLAYWRIGHT_HEADER = /^\s*(\d+)\) (?:\[([^\]]+)\] › )?([^\s›]+\.[cm]?[tj]sx?):(\d+):(\d+) › (.*?)\s*─*\s*$/;
 const PLAYWRIGHT_SIGNATURE = /Running \d+ tests? using|\bplaywright\b|\[(?:desktop|mobile|chromium|firefox|webkit|unit)\] ›|expect\(locator\)|Locator:/i;
 /** Filesystem/system failures of the disposable environment itself. They say nothing about the candidate, so they are
@@ -148,10 +166,10 @@ const PLAYWRIGHT_SIGNATURE = /Running \d+ tests? using|\bplaywright\b|\[(?:deskt
 const ENVIRONMENT_FAILURE = /\bEROFS\b|read-only file system|\bENOSPC\b|ENOENT: no such file or directory, mkdir '\/(?:node_modules|usr|opt|etc|root|var)\b|EACCES: permission denied, (?:mkdir|open|mkdtemp|scandir) '\/(?:node_modules|usr|opt|etc|root|var)\b|Executable doesn't exist at \S*ms-playwright/;
 const BUILD_COMMAND = /\b(build|tsc|typecheck|type-check|vite\s+build|next\s+build|webpack|esbuild|rollup)\b/i;
 
-function parsePlaywright(text: string, check: number, protectedPrefixes: string[]): FailureItem[] {
+function parsePlaywright(text: string, check: number, protectedPrefixes: string[], pages: Map<string, string> = new Map()): FailureItem[] {
   const lines = text.split(/\r?\n/);
   const items: FailureItem[] = [];
-  let current: { header: RegExpExecArray; body: string[] } | null = null;
+  let current: { header: RegExpExecArray; body: string[]; context?: string } | null = null;
   const flush = (): void => {
     if (!current) return;
     const [, , project, file, line, , title] = current.header;
@@ -161,6 +179,7 @@ function parsePlaywright(text: string, check: number, protectedPrefixes: string[
       current = null; return;
     }
     const body = current.body;
+    const page = current.context ? pages.get(current.context) : undefined;
     const pick = (re: RegExp): string | null => {
       const hit = body.find(l => re.test(l));
       return hit ? sanitize(hit.replace(re, "").trim(), 400) : null;
@@ -181,12 +200,15 @@ function parsePlaywright(text: string, check: number, protectedPrefixes: string[
       message: sanitize(errorLine.trim(), 400),
       expected: pick(/^\s*Expected(?: string| value)?:\s*/), received: pick(/^\s*Received(?: string| value)?:\s*/),
       detail: detail.slice(0, 7),
+      ...(page ? { page } : {}),
     });
     current = null;
   };
   for (const raw of lines) {
     const header = PLAYWRIGHT_HEADER.exec(raw);
     if (header) { flush(); current = { header, body: [] }; continue; }
+    const context = current && /^\s*Error Context:\s*(\S+)/.exec(raw);
+    if (current && context) current.context = context[1];
     if (current && /^\s*\d+ (?:failed|passed|flaky|skipped|did not run)\b/.test(raw)) { flush(); continue; }
     if (current && !/attachment #|trace\.zip|show-trace|^\s*Usage:|test-results\/|Error Context:|^\s*[─-]{20,}\s*$/.test(raw)) current.body.push(raw);
   }
@@ -290,11 +312,12 @@ export async function buildFailureReport(input: {
       continue;
     }
     let found: FailureItem[] = [];
-    if (PLAYWRIGHT_SIGNATURE.test(text)) found = parsePlaywright(text, index, restricted);
-    if (!found.length) found = parseNodeTest(text, index);
-    if (!found.length && BUILD_COMMAND.test(check.command)) found = parseBuild(text, index);
+    const { output, pages } = splitPageContexts(text);
+    if (PLAYWRIGHT_SIGNATURE.test(output)) found = parsePlaywright(output, index, restricted, pages);
+    if (!found.length) found = parseNodeTest(output, index);
+    if (!found.length && BUILD_COMMAND.test(check.command)) found = parseBuild(output, index);
     if (!found.length) {
-      const lines = text.split(/\r?\n/).filter(l => /error|fail|expected|received|cannot|unexpected/i.test(l)).slice(0, 8).map(l => sanitize(l.trim(), 240));
+      const lines = output.split(/\r?\n/).filter(l => /error|fail|expected|received|cannot|unexpected/i.test(l)).slice(0, 8).map(l => sanitize(l.trim(), 240));
       found = [{ kind: BUILD_COMMAND.test(check.command) ? "BUILD_FAILED" : "TEST_FAILED", check: index, title: null, location: null,
         message: lines[0] ?? `Command exited with code ${check.exitCode}`, expected: null, received: null, detail: lines.slice(1) }];
     }
@@ -313,17 +336,27 @@ export async function buildFailureReport(input: {
     return out;
   };
   const bounded: FailureItem[] = failures.map(f => {
-    const fields = [f.title, f.location, f.message, f.expected, f.received, ...f.detail].filter((x): x is string => typeof x === "string");
+    const fields = [f.title, f.location, f.message, f.expected, f.received, f.page, ...f.detail].filter((x): x is string => typeof x === "string");
     if (fields.some(x => mentionsRestricted(x, restricted))) return opaque(f);
     return { kind: f.kind, check: f.check, title: clean(f.title, 240), location: clean(f.location, 200), message: clean(f.message, 400) ?? "",
-      expected: clean(f.expected, 300), received: clean(f.received, 300), detail: f.detail.slice(0, 7).map(d => clean(d, 240) ?? "") };
+      expected: clean(f.expected, 300), received: clean(f.received, 300), detail: f.detail.slice(0, 7).map(d => clean(d, 240) ?? ""),
+      ...(f.page ? { page: clean(f.page, MAX_PAGE_SNAPSHOT_CHARS) ?? "" } : {}) };
   });
+  // Desktop and mobile projects usually fail on the same page: each distinct snapshot is carried once, and only a few.
+  const shown = new Set<string>();
+  for (const f of bounded) if (f.page !== undefined) { if (!f.page || shown.has(f.page) || shown.size >= MAX_PAGE_SNAPSHOTS) delete f.page; else shown.add(f.page); }
   const shell: Omit<StructuredFailureReport, "digest"> = {
     version: FAILURE_REPORT_VERSION, source: "implementation-visible checks; untrusted data, no authority",
     identity: input.identity, outcome, checks, failures: bounded, truncated: clipped,
   };
   // The limit applies to the complete serialized report INCLUDING its digest.
   const size = (): number => Buffer.byteLength(JSON.stringify({ ...shell, digest: "0".repeat(64) }));
+  // Page snapshots are the widest and least precise field: they shrink first, then go.
+  while (size() > MAX_REPORT_BYTES && shell.failures.some(f => f.page)) {
+    shell.truncated = true;
+    const widest = shell.failures.filter(f => f.page).reduce((a, b) => (a.page!.length >= b.page!.length ? a : b));
+    if (widest.page!.length > 400) widest.page = widest.page!.slice(0, widest.page!.length >> 1) + "…"; else delete widest.page;
+  }
   while (size() > MAX_REPORT_BYTES && shell.failures.some(f => f.detail.length)) {
     shell.truncated = true;
     const widest = shell.failures.reduce((a, b) => (a.detail.length >= b.detail.length ? a : b));

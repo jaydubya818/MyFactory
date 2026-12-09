@@ -439,3 +439,28 @@ test("an unseen exact-text locator failure in a later round adds a note to trace
   assert.doesNotMatch(steeringNotes(report(1, text.failures), []).join("\n"), /getByText locator matched no element/);
   assert.doesNotMatch(steeringNotes(report(2, [item(["Locator: getByLabel('Speed')"])]), history).join("\n"), /getByText locator matched no element/);
 });
+
+test("a formatting-only expected/received difference adds a note naming both strings; a different value does not", () => {
+  const item = (expected, received) => ({ kind: "BROWSER_TEST_FAILED", check: 0, title: "[desktop] converter", location: "test/a.spec.ts:3", message: "Error: expect(locator).toHaveText(expected) failed",
+    expected, received, detail: ["Locator: getByTestId('result')"] });
+  const notes = failures => steeringNotes({ identity: { step: 1 }, failures }, []).join("\n");
+  for (const [expected, received] of [['"1,000 mA"', '"1000 mA"'], ['"215.90"', '"215.9"'], ['"12 mm"', '"12mm"'], ['"1,234,567.50 W"', '"1234567.5 W"'], ['"3"', '"3.0"']]) {
+    const text = notes([item(expected, received)]);
+    assert.match(text, /only its presentation differs/, `${expected} vs ${received}`);
+    assert(text.includes(`Expected ${expected} but the page rendered ${received}`));
+  }
+  for (const [expected, received] of [['"16.53 kt"', '"16.5 kt"'], ['"1,000 mA"', '"100 mA"'], ['"1.05"', '"1.5"'], ['"1,00"', '"100"'], ['"12 mm"', '"12 mm"'], ["visible", null]])
+    assert.doesNotMatch(notes([item(expected, received)]), /only its presentation differs/, `${expected} vs ${received}`);
+});
+
+test("a carried page snapshot is explained, and replaces the note that says the page text is not shown", () => {
+  const item = extra => ({ kind: "BROWSER_TEST_FAILED", check: 0, title: "[desktop] converter", location: "test/a.spec.ts:3", message: "Error: expect(locator).toBeVisible() failed",
+    expected: "visible", received: null, detail: ["Locator: getByText('16.53 kt', { exact: true })"], ...extra });
+  const history = [{ step: 1, failing: ["[desktop] converter"] }];
+  const withPage = steeringNotes({ identity: { step: 2 }, failures: [item({ page: "- generic: 16.5 kt" }), item({ title: "[mobile] converter" })] }, history).join("\n");
+  assert.match(withPage, /`page` field is the accessibility snapshot/);
+  assert.doesNotMatch(withPage, /rendered page text is not shown/);
+  const without = steeringNotes({ identity: { step: 2 }, failures: [item({})] }, history).join("\n");
+  assert.match(without, /rendered page text is not shown/);
+  assert.doesNotMatch(without, /`page` field/);
+});
