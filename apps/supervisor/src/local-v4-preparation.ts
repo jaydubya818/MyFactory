@@ -502,7 +502,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
     async verificationPrepare(basis,deadline,assertCurrent){
       const w=verificationOwner(basis),selected=verificationSelection(basis,w);
       const keys=verificationKeys.get(w)??new Map<string,'preparing'|'open'|'consumed'|'uncertain'>();
-      if(keys.size>=LOCAL_V4_MAX_PRODUCTIVE_STEPS||keys.has(selected.key)||[...keys.values()].some(value=>value==='preparing'||value==='open')||
+      if(keys.size>=LOCAL_V4_MAX_PRODUCTIVE_STEPS+1||keys.has(selected.key)||[...keys.values()].some(value=>value==='preparing'||value==='open')||
         busy.has(w.repository.path))verificationInputHold();
       verificationKeys.set(w,keys);keys.set(selected.key,'preparing');busy.add(w.repository.path);
       const current=()=>{

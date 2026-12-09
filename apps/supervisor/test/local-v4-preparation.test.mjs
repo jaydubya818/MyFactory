@@ -34,11 +34,13 @@ for (const key of ['resolveCommit', 'createTaskWorktree', 'removeTaskWorktree'])
 
 // Regression: the per-workspace verification-key cap must follow the productive-step bound (1 + REPAIR_MAX_ROUNDS), not a literal 4.
 // With five corrective rounds the fifth verification preparation was refused as "Local verification input is unavailable" (journey 7a196cbb, 2026-12-09).
-test('verification key cap equals the productive-step bound', async () => {
+// The cap is the bound PLUS ONE: every productive step is checkpoint-verified, and a run that passes at the last step still needs the final source
+// verification (density journey d1168db2, 2026-12-09: all six steps passed, then the seventh preparation was refused and the Work was cancelled).
+test('verification key cap covers every productive-step checkpoint plus the final source verification', async () => {
   const { readFileSync } = await import('node:fs');
   const { LOCAL_V4_MAX_PRODUCTIVE_STEPS } = await import('../src/local-v4-steps.ts');
   const source = readFileSync(new URL('../src/local-v4-preparation.ts', import.meta.url), 'utf8');
   assert.equal(LOCAL_V4_MAX_PRODUCTIVE_STEPS, 6);
-  assert.match(source, /keys\.size>=LOCAL_V4_MAX_PRODUCTIVE_STEPS/);
+  assert.match(source, /keys\.size>=LOCAL_V4_MAX_PRODUCTIVE_STEPS\+1/);
   assert.doesNotMatch(source, /keys\.size>=\d/);
 });
