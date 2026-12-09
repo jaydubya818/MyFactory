@@ -24,11 +24,15 @@ class CheckpointError extends ActionError {
   }
 }
 export const checkpointPolicyKind = (error: unknown) => error instanceof CheckpointError ? error.kind : null;
+/** Diagnostics only (stderr, no data): which check or underlying error became the generic checkpoint hold. Grants no authority and changes no decision. */
+const where = () => (new Error().stack ?? '').split('\n').slice(3, 6).map(line => line.trim().replace(/^at /, '').replace(/\(.*\/([^/]+:\d+):\d+\)/, '($1)')).join(' < ');
 export function checkpointPolicyFailure(error: unknown): ActionError {
-  return error instanceof CheckpointError ? error : new CheckpointError('uncertain');
+  if (error instanceof CheckpointError) return error;
+  console.error('[local-checkpoint-hold] underlying', error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : typeof error, '@', where());
+  return new CheckpointError('uncertain');
 }
-export function checkpointUncertain(): never { throw new CheckpointError('uncertain'); }
-export function checkpointFormatRefused(): never { throw new CheckpointError('unsupported'); }
+export function checkpointUncertain(): never { console.error('[local-checkpoint-hold] uncertain @', where()); throw new CheckpointError('uncertain'); }
+export function checkpointFormatRefused(): never { console.error('[local-checkpoint-hold] unsupported @', where()); throw new CheckpointError('unsupported'); }
 const rowId = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const treeId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

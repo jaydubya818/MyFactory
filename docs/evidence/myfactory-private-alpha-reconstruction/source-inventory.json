@@ -759,7 +759,7 @@
     "apps/supervisor/src/local-v4-checkpoint-policy.ts": {
       "classification": "BOUNDED_IMPLEMENTATION_CHECKPOINT",
       "authorityBoundary": "Pure canonical text graph plan and actual post-settlement host phase joins; no native guard minted from data. Checkpoint R4: private owned index-free bounded typed-object writer, full current graph/status/readback and original source/index fences. Sole post-existing-guard host settlement row binds exact current result/step/source/configuration and active controller across all three checkpoint sites. Synthetic settlement is component-only; no native worker/commit/verifier, signed Proof, spending, custody, installed or release authority. Five-round repair: productive steps 1..6 (isProductiveStep); a repair admission must name the step after the failed checkpoint it follows. Strict event counts, identity joins and tree checks are unchanged.",
-      "sha256": "4b871ee54a22f40eb611f2c1990992978e6dfc0dd62792d24efc4e061d5e42fd"
+      "sha256": "4984bba4d7588302a69fa9be90264f0a0f9e7377a22941b0d472f75a4d92afde"
     },
     "apps/supervisor/src/local-v4-finalization-policy.ts": {
       "classification": "BOUNDED_CANDIDATE_FINALIZATION",
