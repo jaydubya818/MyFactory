@@ -123,6 +123,14 @@ export function steeringNotes(report: StructuredFailureReport, history: RoundSum
     notes.push(`The failing-check count rose from ${best.failing.length} (round ${best.step}) to ${current.length}: your last change made things worse. ` +
       "Undo the idea that broke the previously passing checks and keep what worked.");
   }
+  const unseenText = report.failures.some(failure => failure.kind === "BROWSER_TEST_FAILED" && failure.received === null
+    && failure.detail.some(line => /^Locator: getByText\(/.test(line)));
+  if (earlier.length && unseenText) {
+    notes.push("A getByText locator matched no element, and the rendered page text is not shown to you (nor can you run the page). " +
+      "Do not keep editing one side by guesswork. Read the component that produces that text and write out the exact string it renders for the input the test uses " +
+      "(number formatting and rounding, unit label, spacing, separators). If the value and its unit are separate elements or text nodes, an exact getByText on the combined string cannot match: " +
+      "give the result its own element with a stable data-testid and assert with toHaveText or toContainText on it. Change a test expectation only to match the stated requirement, never to match wrong output.");
+  }
   return notes;
 }
 

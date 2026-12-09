@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openStorage } from "../../../packages/storage/src/index.ts";
+import { steeringNotes } from "../src/feedback-loop.ts";
 import { buildFailureReport } from "../../../packages/verification/src/failure-report.ts";
 import { JobManager } from "../src/jobs.ts";
 import { FEEDBACK_HARD_CAP, decideFeedback, feedbackKey, pinnedSession, usesBrowserProfile } from "../src/feedback-loop.ts";
@@ -426,4 +427,15 @@ test("the sixth corrective round is never admitted", async t => {
   assert.equal(r.run.state, "failed");
   assert.equal(r.type("feedback.stopped").at(-1).payload.reason, "ROUNDS_EXHAUSTED");
   assert.equal(r.calls.productive.length, 6);
+});
+
+test("an unseen exact-text locator failure in a later round adds a note to trace the rendered string; round one and other failures get none", () => {
+  const item = detail => ({ kind: "BROWSER_TEST_FAILED", check: 0, title: "[desktop] converter", location: "test/a.spec.ts:3", message: "Error: expect(locator).toBeVisible() failed",
+    expected: "visible", received: null, detail });
+  const report = (step, failures) => ({ identity: { step }, failures });
+  const history = [{ step: 1, failing: ["[desktop] converter"] }];
+  const text = report(2, [item(["Locator: getByText('16.53 kt', { exact: true })"])]);
+  assert.match(steeringNotes(text, history).join("\n"), /getByText locator matched no element/);
+  assert.doesNotMatch(steeringNotes(report(1, text.failures), []).join("\n"), /getByText locator matched no element/);
+  assert.doesNotMatch(steeringNotes(report(2, [item(["Locator: getByLabel('Speed')"])]), history).join("\n"), /getByText locator matched no element/);
 });

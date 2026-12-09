@@ -787,7 +787,7 @@
       "authorityBoundary": "Observability only: a swallowed PR-inspection error after PR creation is now written to stderr. No GitHub permission, credential, publication, spend or retry change. Added by PR #25 after the qualified a0adad90 without an inventory entry; reviewed by diff; independent review of this entry is pending."
     },
     "apps/supervisor/src/feedback-loop.ts": {
-      "sha256": "f459a1e567f4fd4e39fc1f394538986d3e677240f4a224ab6ca9efffb840941e",
+      "sha256": "bc025b615964ab189f3147721538033b33f0cbfa5ec5f7c9397f286b3f8665ac",
       "classification": "EXISTING_SLOT_FEEDBACK_DECISION",
       "authorityBoundary": "Pure decision rules for returning bounded implementation-visible test failures to the already pinned coding session: stale, passed, UNKNOWN, unsettled-prior-resume, duplicate, unauthorized, rounds-exhausted all stop without sending. A resume is requested only after the host calls the existing gateway.nextProductive admission; the module itself admits and meters nothing. No execution lease, spend, dispatch, permission, writer, publication or completion authority. Protected verifier output is refused, never forwarded. Five-round repair: adds REPEATED_CANDIDATE (a session returning to a tree already checked is stopped, not paid again), host-fact round history and steering notes (repeated failing checks demand a different strategy, regressions demand undoing the last idea). Decision rules still stop on stale, unknown, duplicate, unsettled, unauthorized and exhausted cases without sending."
     },
