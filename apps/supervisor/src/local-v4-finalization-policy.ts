@@ -28,11 +28,15 @@ class FinalizationError extends ActionError {
   }
 }
 export const finalizationPolicyKind = (error: unknown) => error instanceof FinalizationError ? error.kind : null;
+/** Diagnostics only (stderr, no data): which check or underlying error became the generic finalization hold. Grants no authority and changes no decision. */
+const where = () => (new Error().stack ?? '').split('\n').slice(3, 6).map(line => line.trim().replace(/^at /, '').replace(/\(.*\/([^/]+:\d+):\d+\)/, '($1)')).join(' < ');
 export function finalizationPolicyFailure(error: unknown): ActionError {
-  return error instanceof FinalizationError ? error : new FinalizationError('uncertain');
+  if (error instanceof FinalizationError) return error;
+  console.error('[local-finalization-hold] underlying', error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : typeof error, '@', where());
+  return new FinalizationError('uncertain');
 }
-export function finalizationUncertain(): never { throw new FinalizationError('uncertain'); }
-export function finalizationFormatRefused(): never { throw new FinalizationError('unsupported'); }
+export function finalizationUncertain(): never { console.error('[local-finalization-hold] uncertain @', where()); throw new FinalizationError('uncertain'); }
+export function finalizationFormatRefused(): never { console.error('[local-finalization-hold] unsupported @', where()); throw new FinalizationError('unsupported'); }
 const id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const gitId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const fields = ['kind', 'productiveStep', 'checkpointEventId', 'productiveClosedEventId', 'completionStartedEventId',

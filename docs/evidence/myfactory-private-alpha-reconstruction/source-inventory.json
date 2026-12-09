@@ -764,7 +764,7 @@
     "apps/supervisor/src/local-v4-finalization-policy.ts": {
       "classification": "BOUNDED_CANDIDATE_FINALIZATION",
       "authorityBoundary": "Pure exact phase composition and canonical bounded host commit plan; supplied data never creates a native guard. Finalization R4: sole post-completion required synchronous assertion and distinct guard/settlement; original active/controller/current-basis denial across awaits/effects; original-capture-only private one-use finalizing/finalized seal with immutable original anchors. Fixed bounded actual candidate commit, scoped CAS taskHEAD/index, full graph/index/ref/clean-status/native artifact readback. No blind old recovery fallback, rollback, retry, cleanup or financial/UNKNOWN release. Actual worker/verifier/custody/installed/publication authority remains unqualified. Five-round repair: FINALIZE accepts productive steps 1..6 with event counts scaling with the step; all identity, tree and settlement joins are unchanged.",
-      "sha256": "3f18a58cf0773670175f0b1185ecec161737104f40ec65a2a5a09dd4c36eb725"
+      "sha256": "38226146f939cf134509e33727c2281fd5c83600b6a9f30e4fb2483954d48f46"
     },
     "apps/supervisor/src/local-v4-verification-input-policy.ts": {
       "sha256": "aaf9b2bb5b38d9a3e7391dceb18cd3bb6d13836d7316f87beb9b6e2b076d084d",
