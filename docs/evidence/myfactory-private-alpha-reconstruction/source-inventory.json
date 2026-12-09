@@ -787,12 +787,12 @@
       "authorityBoundary": "Observability only: a swallowed PR-inspection error after PR creation is now written to stderr. No GitHub permission, credential, publication, spend or retry change. Added by PR #25 after the qualified a0adad90 without an inventory entry; reviewed by diff; independent review of this entry is pending."
     },
     "apps/supervisor/src/feedback-loop.ts": {
-      "sha256": "c098bd8e63e8c3aa475badc51d55f91f8414d27b2bd7d0d1ebfe0170e91613fb",
+      "sha256": "aeed0133fc76e1a32ffcd6bc4ff77d8859ab8e30ad8b856593ea1e6b77269c3c",
       "classification": "EXISTING_SLOT_FEEDBACK_DECISION",
       "authorityBoundary": "Pure decision rules for returning bounded implementation-visible test failures to the already pinned coding session: stale, passed, UNKNOWN, unsettled-prior-resume, duplicate, unauthorized, rounds-exhausted all stop without sending. A resume is requested only after the host calls the existing gateway.nextProductive admission; the module itself admits and meters nothing. No execution lease, spend, dispatch, permission, writer, publication or completion authority. Protected verifier output is refused, never forwarded. Five-round repair: adds REPEATED_CANDIDATE (a session returning to a tree already checked is stopped, not paid again), host-fact round history and steering notes (repeated failing checks demand a different strategy, regressions demand undoing the last idea). Decision rules still stop on stale, unknown, duplicate, unsettled, unauthorized and exhausted cases without sending. Repair quality: two more pure steering notes (a formatting-only expected/received difference; how to read a carried page snapshot). Prompt text only."
     },
     "packages/verification/src/failure-report.ts": {
-      "sha256": "5f29f22e5603d7678fb6174b64ebd15477bbfd1eaa792cc300d473afe9d799f6",
+      "sha256": "710d821ed0ce75849aaa36f29cc440edb362a504c889099d969aea06b74c8ded",
       "classification": "BOUNDED_FAILURE_REPORT",
       "authorityBoundary": "Converts check output into a size-bounded, redacted, digest-bound report carrying the exact WorkOrder, Run, step and candidate tree. Only IMPLEMENTATION_VISIBLE outcomes are accepted (anything else throws ProtectedFeedbackRefused); runner crashes, timeouts and environment failures yield UNKNOWN, never a repairable failure. No execution lease, spend, dispatch, permission, writer, publication or completion authority. Protected verifier output is refused, never forwarded. Repair quality: a failed browser check may carry the rendered page snapshot (optional page field; untrusted candidate output; split from the log before parsing, sanitized, at most 2 distinct snapshots of 1500 characters, shrunk first under the unchanged report byte limit, and withheld with everything else when the log names a restricted path)."
     },

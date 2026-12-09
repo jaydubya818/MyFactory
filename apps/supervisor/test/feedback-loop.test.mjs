@@ -464,3 +464,10 @@ test("a carried page snapshot is explained, and replaces the note that says the 
   assert.match(without, /rendered page text is not shown/);
   assert.doesNotMatch(without, /`page` field/);
 });
+
+test("a strict-mode violation adds a note about substring label matching; other failures do not", () => {
+  const item = message => ({ kind: "BROWSER_TEST_FAILED", check: 0, title: "[desktop] converter", location: "test/a.spec.ts:3", message, expected: null, received: null, detail: [] });
+  const notes = message => steeringNotes({ identity: { step: 1 }, failures: [item(message)] }, []).join("\n");
+  assert.match(notes("Error: locator.selectOption: Error: strict mode violation: getByLabel('To') resolved to 2 elements:"), /resolved to more than one element.*exact: true/s);
+  assert.doesNotMatch(notes("Error: expect(locator).toBeVisible() failed"), /resolved to more than one element/);
+});

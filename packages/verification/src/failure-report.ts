@@ -188,6 +188,8 @@ function parsePlaywright(text: string, check: number, protectedPrefixes: string[
     const detail: string[] = [];
     const locator = pick(/^\s*Locator:\s*/);
     if (locator) detail.push(`Locator: ${locator}`);
+    // A strict-mode violation lists the elements the locator resolved to; without them the agent cannot see why it is ambiguous.
+    if (/strict mode violation/i.test(errorLine)) for (const l of body.filter(x => /^\s*\d+\) </.test(x)).slice(0, 3)) detail.push(`Matched: ${sanitize(l.trim().replace(/^\d+\)\s*/, ""), 200)}`);
     const timeout = pick(/^\s*Timeout:\s*/);
     if (timeout) detail.push(`Timeout: ${timeout}`);
     const callIndex = body.findIndex(l => /^\s*Call log:/.test(l));

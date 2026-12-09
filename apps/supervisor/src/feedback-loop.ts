@@ -140,6 +140,12 @@ export function steeringNotes(report: StructuredFailureReport, history: RoundSum
       "(for example toLocaleString(\"en-US\", { minimumFractionDigits, maximumFractionDigits }) for separators and fixed decimals, or toFixed for decimals only); " +
       "change the expectation instead only if the stated requirement asks for the rendered form. Then check every other assertion on the same formatter still holds.");
   }
+  if (report.failures.some(failure => /strict mode violation/i.test(failure.message))) {
+    notes.push("A locator resolved to more than one element (strict mode violation); the `Matched:` lines list them. getByLabel, getByText and role names match case-insensitive substrings unless { exact: true } is given, " +
+      "and a label that wraps its control also contains the control's own text (for a <select>, every option), so a short name such as 'To' matches any label containing those letters (for example an option 'Newton-metres'). " +
+      "Renaming a label does not help while the short name is still a substring of both. Make the locator unique: add { exact: true } with a label whose full text is distinct, " +
+      "associate the label by htmlFor/id instead of wrapping the control, or target the control's stable id or data-testid.");
+  }
   const unseenText = report.failures.some(failure => failure.kind === "BROWSER_TEST_FAILED" && failure.received === null
     && failure.detail.some(line => /^Locator: getByText\(/.test(line)));
   if (earlier.length && unseenText && !pageShown) {

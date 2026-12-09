@@ -322,3 +322,14 @@ test("a page snapshot that names a restricted path withholds the whole check", a
   assert.deepEqual(report.failures.map(f => f.message), ["A restricted check failed; details are withheld."]);
   assert(!JSON.stringify(report).includes("holdout"));
 });
+
+test("a strict-mode violation keeps the elements the locator resolved to", async t => {
+  const log = `Running 1 test using 1 worker\n\n  1) [desktop] › test/baseline.spec.ts:3:1 › torque converter validates, swaps and converts units ──\n\n    Error: locator.selectOption: Error: strict mode violation: getByLabel('To') resolved to 2 elements:\n        1) <select id="source-unit">…</select> aka getByLabel('FromNewton-metres (N·m)Pound-')\n        2) <select id="target-unit">…</select> aka getByLabel('Target unitNewton-metres (N·m')\n\n    Call log:\n      - waiting for getByLabel('To')\n\n\n      15 |   await page.getByLabel('From').selectOption('pound-feet');\n    > 16 |   await page.getByLabel('To').selectOption('kilogram-force-metres');\n         |                               ^\n        at /work/test/baseline.spec.ts:16:31\n\n  1 failed\n`;
+  const report = await buildFailureReport({ identity, checks: logs(t, [["npx playwright test", "failed", 1, log]]) });
+  assert.equal(report.failures.length, 1);
+  assert.match(report.failures[0].message, /strict mode violation: getByLabel\('To'\) resolved to 2 elements/);
+  assert.deepEqual(report.failures[0].detail.filter(line => line.startsWith("Matched: ")), [
+    `Matched: <select id="source-unit">…</select> aka getByLabel('FromNewton-metres (N·m)Pound-')`,
+    `Matched: <select id="target-unit">…</select> aka getByLabel('Target unitNewton-metres (N·m')`]);
+  assert(report.failures[0].detail.some(line => line.startsWith("Source: > 16 |")));
+});
