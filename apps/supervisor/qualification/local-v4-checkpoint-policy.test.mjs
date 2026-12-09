@@ -107,3 +107,15 @@ for(const variant of ['empty recheck','out-of-scope change'])test('ambiguous or 
  await assert.rejects(pending,{code:'local_checkpoint_hold',status:503});
  await assert.rejects(nextWorktree(f),/LOCAL_V4_PREPARATION_RETAINED_HOLD/);assert.equal(signedOrReady(f),false);
 });
+test('a repository entering quarantine says so once on stderr, so host supervision can see the retained hold',async t=>{
+ const f=fixture(t),run=await direct(f),phase=frame(f,run);
+ const result=await f.bound.checkpoint(run,phase);const checkpoint=checkpointRow(f,run,phase,result.tree);
+ writeFileSync(join(run.workspacePath,'sample.txt'),'late edit\n');
+ const lines=[],original=console.error;console.error=(...parts)=>lines.push(parts.join(' '));t.after(()=>{console.error=original;});
+ await assert.rejects(f.bound.checkpoint(run,{...phase,kind:'RECHECK',checkpointEventId:checkpoint.id,expectedTree:result.tree}),{code:'local_checkpoint_hold'});
+ await assert.rejects(nextWorktree(f),/LOCAL_V4_PREPARATION_RETAINED_HOLD/);
+ await assert.rejects(nextWorktree(f),/LOCAL_V4_PREPARATION_RETAINED_HOLD/);
+ console.error=original;
+ const markers=lines.filter(line=>line.startsWith('[local-preparation-quarantine] '));
+ assert.equal(markers.length,1);assert.match(markers[0],/^\[local-preparation-quarantine\] repository held until host restart @ [a-z-]+$/);
+});

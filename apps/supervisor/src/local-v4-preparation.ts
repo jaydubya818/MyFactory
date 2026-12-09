@@ -180,6 +180,9 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
   if (!pathString(dataDir)) refuse();
   const workspaces = join(dataDir, 'workspaces'), resolved = new Map<string, Repository>();
   const owned = new Map<string, Workspace>(), busy = new Set<string>(), quarantined = new Set<string>();
+  // Diagnostics only (stderr, no data, no decision change): a quarantined repository refuses every later Work until the host restarts.
+  // The marker lets host supervision see that retained state instead of discovering it at the next admission.
+  const quarantine = (repository: string, site: string): void => { if (!quarantined.has(repository)) console.error('[local-preparation-quarantine] repository held until host restart @', site); quarantined.add(repository); };
   const contextCaptures = new Map<string, string>();
   const materializeSource=options.sourceArtifacts===true;
   const verificationArtifacts = createLocalV4SourceArtifacts(dataDir);
@@ -209,7 +212,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
   const exclusive = async <T>(repository: string, operation: () => Promise<T>): Promise<T> => {
     if (busy.has(repository) || quarantined.has(repository)) hold(); busy.add(repository);
     try { return await operation(); }
-    catch { quarantined.add(repository); return hold(); }
+    catch { quarantine(repository, 'exclusive'); return hold(); }
     finally { busy.delete(repository); }
   };
   const validateInput = async (r: Repository, deadline: number) => {
@@ -468,7 +471,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
         : ['show', '--format=', '--numstat', '-z', '--no-ext-diff', '--no-textconv', input.candidateCommit], 65536);
       checkRepository(r); budget(deadline);
       return Object.freeze({ base, candidate, rawCommit, rawTree, patch: Buffer.from(patch), numstat: Buffer.from(numstat) });
-    } catch (error) { quarantined.add(input.repository); throw error; }
+    } catch (error) { quarantine(input.repository, 'candidate-input'); throw error; }
     finally { busy.delete(input.repository); }
   });
   contextControls.set(preparation, {
@@ -749,7 +752,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
         finalOutputs.set(w,{commit:candidateId,tree:actual.inputTree,index:outputIndex!,mainHead:mainHead!});
         return Object.freeze({ commit: candidateId, tree: actual.inputTree, changedPaths, diffPath, diffSha256: artifact.digest });
       } catch (error) {
-        quarantined.add(repository.path);
+        quarantine(repository.path, 'finalization');
         if (entered) { w.state = 'uncertain'; finalizationUncertain(); }
         if (checkpointPolicyKind(error) === 'unsupported' || candidatePolicyKind(error) === 'unsupported') finalizationFormatRefused();
         throw finalizationPolicyFailure(error);
@@ -824,7 +827,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
         if(basis.phase.kind==='CAPTURE')checkpointOutputs.set(verificationCheckpointKey(basis.run,basis.execution,basis.phase),actual.inputTree);
         return Object.freeze({ tree: actual.inputTree, changedPaths });
       } catch (error) {
-        quarantined.add(repository.path);
+        quarantine(repository.path, 'checkpoint');
         if (enteredWrites) checkpointUncertain();
         throw checkpointPolicyFailure(error);
       } finally { busy.delete(repository.path); }
@@ -872,7 +875,7 @@ export function createLocalV4Preparation(dataDir: string, options: Readonly<{sou
         if (input.inputTree !== repository.tree || input.inputTree !== basis.execution.inputTree) throw contextPolicyFailure(null);
         const selected = basis.tree === input.inputTree ? input : await validateLocalV4RootTextTree(basis.tree, object, deadline);
         current(); return selected.files;
-      } catch (error) { quarantined.add(repository.path); throw contextPolicyFailure(error); }
+      } catch (error) { quarantine(repository.path, 'context'); throw contextPolicyFailure(error); }
       finally { busy.delete(repository.path); }
     },
   });
