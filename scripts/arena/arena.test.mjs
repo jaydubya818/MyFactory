@@ -5,6 +5,7 @@ import {plan} from './policy.mjs'
 import {decide} from './decision.mjs'
 import {review,evaluate,batch,retry} from './broker.mjs'
 import {simulate,isolate} from './queue.mjs'
+import {outcome,pair} from './outcome.mjs'
 import {compare} from './research.mjs'
 
 const f = fixture()
@@ -93,4 +94,32 @@ test('research counts failures and rejects repeated or incomplete tasks',()=>{
   assert.equal(compare(pairs).recommendation,'hold')
   pairs[0].pilot.days=2
   assert.throws(()=>compare(pairs))
+})
+
+test('learning records omit patch, task, author and notes',()=>{
+  const result = evaluate(f.dir,f.request)
+  const observation = {candidate:result.candidate,evidenceId:result.evidenceId,verified:true,
+    outcomeTrace:'a'.repeat(64),humanMinutes:1,days:7,escapes:0}
+  const row = outcome(f.dir,{request:f.request,observation})
+  assert.doesNotMatch(JSON.stringify(row),/writer-one|zero lost|value.txt|missing-value/)
+  assert.throws(()=>pair({baseline:[row],pilot:[row]}))
+  assert.equal(pair({baseline:[row],pilot:[{...row,evidenceId:'other'}]}).length,1)
+  observation.candidate=f.builders[0].commit
+  assert.throws(()=>outcome(f.dir,{request:f.request,observation}))
+})
+
+test('specialist route cannot enter the batch',()=>{
+  const s = structuredClone(state)
+  s.spec.level=4
+  const result=decide(s,reports,receipts)
+  assert.equal(result.status,'specialist-review')
+  assert.equal(result.candidate,null)
+})
+
+test('a repeated reproduction counts once and cost contributes to ranking',()=>{
+  const result=decide(state,reports,receipts)
+  assert.equal(result.issues.filter(i=>i.reproduction).length,1)
+  const more=structuredClone(receipts)
+  more[1].costCents++
+  assert(decide(state,reports,more).ranked[0].points<result.ranked[0].points)
 })
