@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
 import {posix} from 'node:path'
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -30,7 +31,9 @@ export function plan({task, base, goal, files, checks, risk, budgetCents}) {
     return /^docs\/.*\.md$/.test(f) ? 0 : 2
   }))
   const level = Math.max(floor, risk)
-  const spec = {version:1, task, base, goal, files:[...files].sort(), checks:[...checks].sort(),
+  const skillDigest = digest(['design-principles','project-goals','empirical-research'].map(name =>
+    readFileSync(new URL('./skills/'+name+'/SKILL.md',import.meta.url),'utf8')))
+  const spec = {version:2, skillDigest, task, base, goal, files:[...files].sort(), checks:[...checks].sort(),
     level, budgetCents, builders:level >= 3 ? 2 : 1, reviewers:level >= 3 ? 2 : level >= 2 ? 1 : 0}
   return {...spec, id:digest(spec), advisoryOnly:true}
 }
