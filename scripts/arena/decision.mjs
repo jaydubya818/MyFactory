@@ -50,17 +50,20 @@ export function decide(state, reports, receipts) {
     assert(Number.isSafeInteger(r.costCents) && r.costCents >= 0)
     spent += r.costCents
     if (issues.some(i => i.label === entry.label)) continue
-    const weights = [35,25,15,15,10]
+    const weights = [35,20,15,15,10]
     assert(Array.isArray(r.scores) && r.scores.length === weights.length)
     assert(r.scores.every(n => Number.isInteger(n) && n >= 0 && n <= 100))
-    const points = r.scores.reduce((sum, n, i) => sum + n * weights[i], 0)
+    const costScore = spec.budgetCents === 0 ? 100 :
+      Math.max(0, Math.floor(100 * (1 - r.costCents/spec.budgetCents)))
+    const points = r.scores.reduce((sum, n, i) => sum + n * weights[i], 5 * costScore)
     ranked.push({commit:entry.commit, points, cost:r.costCents})
   }
+  assert(Number.isSafeInteger(spent))
   ranked.sort((a,b) => b.points-a.points || a.cost-b.cost || a.commit.localeCompare(b.commit))
   const status = spent > spec.budgetCents ? 'over-budget' :
     ranked.length ? (spec.level === 4 ? 'specialist-review' : 'recommend') :
     round === 1 ? 'repair' : 'escalate'
-  return {status, spent, issues, advice, ranked, planId:spec.id, round,
+  return {status, spent, issues:[...new Map(issues.map(i=>[i.reproduction ?? digest(i),i])).values()], advice, ranked, planId:spec.id, round,
     candidate:status === 'recommend' ? ranked[0].commit : null, advisoryOnly:true}
 }
 
